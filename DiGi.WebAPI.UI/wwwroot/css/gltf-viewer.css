@@ -238,6 +238,13 @@
     gap: 8px;
 }
 
+/* The JSON details modal sits above the sticky header (1000) and the header/footer collapse tab (1001), which at the
+   shared .gis-modal-overlay level of 100 covered the Download button on a phone. Two classes beat the single-class
+   .gis-modal-overlay rule of digi-web.css. */
+.gis-modal-overlay.gltf-json-modal {
+    z-index: 2000;
+}
+
 /* Scene panel "Change" button matches the Selection/Communication panel layout. */
 #gltf-scene-info .gis-button {
     width: 100%;

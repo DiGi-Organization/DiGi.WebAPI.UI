@@ -2,8 +2,6 @@
 // DiGi.WebAPI.UI and DiGi.GLTF.WebAPI receive a build-time copy (CopyDiGiWebAssets target, DiGi.WebAPI
 // README.md), so an edit made in a copy is overwritten by the next build. This header ends at the first
 // blank line; the text below it is the DiGi.GIS.WebAPI.UI original, unchanged.
-// TODO [DiGiWebAssetsMove]: until DiGi.GIS.WebAPI.UI#99 switches that project to the copy target, the
-// DiGi.WebAPI.xUnit fact DiGiWebAssets_GISCopiesIdentical holds the text below identical to its copy there.
 
 // DiGi.GIS.WebAPI.UI — interactive JSON inspector for DiGi-serialized objects.
 // Used by the Properties panel of the 3D viewers (gltf-viewer.js) and its pop-out window.

@@ -1,6 +1,6 @@
 // Owner: DiGi.GLTF.WebAPI (DiGi.GLTF.WebAPI/wwwroot/js/gltf-viewer-core.js). Edit this file ONLY here: every
-// host receives a build-time copy (CopyGLTFViewerAssets target, DiGi.GLTF.WebAPI README.md; DiGi.GIS.WebAPI.UI
-// still uses its older CopyGLTFViewerCore target), so an edit made in a copy is overwritten by the next build.
+// host receives a build-time copy (CopyGLTFViewerAssets target, DiGi.GLTF.WebAPI README.md), so an edit made
+// in a copy is overwritten by the next build.
 //
 // DiGi.GLTF.WebAPI — generic, reusable 3D glTF viewer engine.
 // Renders a GLTFScene payload (scene JSON + binary glTF) without any domain knowledge:
