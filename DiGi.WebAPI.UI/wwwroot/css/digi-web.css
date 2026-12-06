@@ -1,0 +1,1515 @@
+/* ==========================================================================
+   digi-web.css - the base site shell every DiGi web host shares.
+   Owner: DiGi.WebAPI (DiGi.WebAPI/wwwroot/css/digi-web.css). Edit it ONLY here: the consumers
+   (DiGi.GIS.WebAPI.UI, DiGi.WebAPI.UI, DiGi.GLTF.WebAPI) receive a build-time copy through the
+   CopyDiGiWebAssets target documented in the DiGi.WebAPI README.md, so an edit made in a copy is
+   overwritten by the next build.
+
+   Extracted from DiGi.GIS.WebAPI.UI/wwwroot/css/gis-theme.css with the existing class names
+   (gis-header, gis-nav, gis-footer, gis-card, gis-button, gis-loader, ...): the custom properties,
+   base HTML/body, standard buttons, cards and containers, typography, tables, key-value tables,
+   loaders, header/nav/hamburger/footer, tooltip, text utilities, empty states and the phone/touch
+   rules of those sections. A site adds its own stylesheet after this one.
+   The palette is the light one gis-theme.css defines today; it has no dark variant.
+   ========================================================================== */
+
+:root {
+    --primary-color: #0078d4;
+    --primary-hover: #005a9e;
+    --primary-light: #e1f0fe;
+    --success-color: #28a745;
+    --success-hover: #218838;
+    --success-light: #e2f5e9;
+    --danger-color: #dc3545;
+    --bg-light: #f4f4f9;
+    --bg-card: #ffffff;
+    --bg-table-zebra: #f8f9fa;
+    --bg-table-hover: #f1f7fd;
+    --bg-table-alt: #fafafa;
+    --border-color: #ccc;
+    --border-color-light: #e0e0e0;
+    --border-color-card: #ddd;
+    --text-dark: #333;
+    --text-muted: #666;
+    --text-gray-light: #999;
+    --text-active-link: #005a9e;
+    --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-mono: monospace;
+    --shadow-default: 0 4px 12px rgba(0,0,0,0.1);
+    --shadow-small: 0 2px 4px rgba(0,0,0,0.05);
+    --shadow-detail: 0 2px 10px rgba(0,0,0,0.08);
+}
+
+/* Base HTML & Body Settings */
+body, html {
+    height: 100%;
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--text-dark);
+    overflow: hidden;
+}
+
+.gis-body-centered {
+    height: 100%;
+    margin: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background-color: var(--bg-light);
+    font-family: var(--font-sans);
+}
+
+/* Standard buttons */
+button.gis-menu-btn {
+    padding: 15px;
+    cursor: pointer;
+    font-weight: 600;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background-color: var(--bg-card);
+    transition: all 0.2s;
+    width: 100%;
+    text-align: center;
+    font-family: var(--font-sans);
+}
+
+    button.gis-menu-btn:hover {
+        background-color: var(--primary-color);
+        color: white;
+        border-color: var(--primary-hover);
+    }
+
+.gis-button {
+    /* Height 3 (standard action button): vertical padding + font match .btn-buildings.btn-sm
+       (the "0201" reference pill) so every action button — 3D side-panel, modal, toolbar and
+       form buttons — renders at the same ~28px height. Horizontal padding stays roomier than the
+       table pills so standalone labels ("Add antenna", "Go to Administrative Areas") aren't cramped. */
+    padding: 4px 16px;
+    cursor: pointer;
+    /* Explicit rem font so <a> and <button> variants match (a native button otherwise falls back to
+       the UA default ~13.3px while an anchor inherits the document size) AND so the size is pinned to
+       13.6px regardless of context, matching the reference pill's 0.85em in its 16px table. */
+    font-size: 0.85rem;
+    font-weight: 600;
+    border: 1px solid var(--primary-color);
+    border-radius: 4px;
+    background-color: var(--primary-color);
+    color: white;
+    transition: all 0.2s;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-sans);
+    text-decoration: none;
+}
+
+    .gis-button:hover {
+        background-color: var(--primary-hover);
+        border-color: var(--primary-hover);
+    }
+
+    .gis-button:disabled {
+        background-color: var(--border-color);
+        border-color: #bbb;
+        cursor: not-allowed;
+    }
+
+    .gis-button.gis-button-secondary {
+        background-color: transparent;
+        color: var(--text-dark);
+        border-color: var(--border-color);
+    }
+
+    .gis-button.gis-button-secondary:hover {
+        background-color: var(--bg-table-zebra);
+        border-color: var(--border-color);
+        color: var(--text-dark);
+    }
+
+/* Card and container classes */
+.gis-panel {
+    max-width: 90%;
+    margin: 40px auto;
+}
+
+.gis-card {
+    background: var(--bg-card);
+    padding: 25px;
+    border-radius: 8px;
+    box-shadow: var(--shadow-default);
+    margin-bottom: 20px;
+}
+
+.gis-about-card {
+    background: var(--bg-card);
+    padding: 40px;
+    border-radius: 8px;
+    box-shadow: var(--shadow-default);
+    text-align: center;
+    max-width: 500px;
+    width: 90%;
+}
+
+.gis-logo-placeholder {
+    color: var(--primary-color);
+    font-size: 3rem;
+    margin-bottom: 10px;
+    font-weight: bold;
+}
+
+.gis-table-container {
+    margin: 20px auto;
+    max-width: 95%;
+    background: var(--bg-card);
+    padding: 20px;
+    border-radius: 8px;
+    box-shadow: var(--shadow-default);
+    overflow-x: auto;
+}
+
+    .gis-table-container.margin-large {
+        margin: 40px auto;
+        max-width: 90%;
+    }
+
+.gis-main-content {
+    display: flex;
+    gap: 30px;
+    align-items: flex-start;
+    margin-bottom: 30px;
+}
+
+.gis-info-section {
+    flex: 1;
+    border-left: 4px solid var(--primary-color);
+    padding-left: 15px;
+}
+
+.gis-info-section-green {
+    border-left-color: var(--success-color);
+}
+
+.gis-visual-side {
+    flex: 0 0 320px;
+    text-align: center;
+    display: flex;
+    justify-content: center;
+    margin-bottom: 20px;
+}
+
+/* Typography settings */
+.gis-title {
+    color: var(--text-dark);
+    margin-top: 0;
+    margin-bottom: 20px;
+    border-bottom: 2px solid var(--primary-color);
+    padding-bottom: 10px;
+    display: inline-block;
+    font-size: 1.2rem;
+    font-weight: 700;
+}
+
+h1.gis-title-large {
+    color: var(--primary-color);
+    margin-top: 0;
+    border-bottom: 2px solid #eef2f5;
+    padding-bottom: 15px;
+    display: block;
+}
+
+.property-group {
+    margin-bottom: 25px;
+}
+
+    .property-group h4 {
+        margin-top: 0;
+        margin-bottom: 12px;
+        font-size: 1.1em;
+        border-left: 4px solid var(--primary-color);
+        padding-left: 10px;
+        color: var(--primary-color);
+    }
+
+    .property-group.success h4 {
+        border-left-color: var(--success-color);
+        color: var(--success-color);
+    }
+
+/* Tables */
+.gis-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+}
+
+.gis-master-wrapper .gis-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+}
+
+.gis-table thead tr {
+    background-color: var(--primary-color);
+    color: white;
+    text-align: left;
+}
+
+.gis-table thead th {
+    padding: 12px 15px;
+    font-weight: 600;
+}
+
+.gis-master-wrapper .gis-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: 12px 10px;
+    font-size: 0.9em;
+}
+
+.gis-table td {
+    padding: 12px 15px;
+    border-bottom: 1px solid var(--border-color-light);
+}
+
+.gis-master-wrapper .gis-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #f0f0f0;
+    vertical-align: middle;
+}
+
+.gis-table tbody tr:nth-of-type(even) {
+    background-color: var(--bg-table-zebra);
+}
+
+.gis-table tbody tr:hover {
+    background-color: var(--bg-table-hover);
+    transition: background-color 0.2s;
+}
+
+.index-column {
+    font-weight: bold;
+    color: var(--text-muted);
+    width: 50px;
+}
+
+.col-idx {
+    width: 45px;
+    text-align: center;
+}
+
+.col-ref {
+    width: auto;
+}
+
+/* Key-Value details layout (Property Tables) */
+.gis-info-row {
+    display: flex;
+    margin-bottom: 12px;
+    align-items: baseline;
+}
+
+.gis-info-label {
+    font-weight: bold;
+    min-width: 100px;
+    color: #444;
+}
+
+.gis-info-value {
+    color: #222;
+    flex: 1;
+}
+
+.gis-property-table {
+    width: 100%;
+    border-collapse: collapse;
+    background-color: var(--bg-table-alt);
+    border-radius: 4px;
+}
+
+    .gis-property-table tr {
+        border-bottom: 1px solid #eee;
+    }
+
+        .gis-property-table tr:last-child {
+            border-bottom: none;
+        }
+
+    .gis-property-table td {
+        padding: 12px;
+        color: var(--text-dark);
+    }
+
+        .gis-property-table td.property-label {
+            color: var(--text-muted);
+            width: 45%;
+            min-width: 360px;
+            font-weight: 500;
+        }
+
+        .gis-property-table td:not(.property-label) {
+            min-width: 400px;
+        }
+
+/* Loaders and animation keyframes */
+.gis-loader {
+    border: 4px solid #f3f3f3;
+    border-top: 4px solid var(--primary-color);
+    border-radius: 50%;
+    width: 30px;
+    height: 30px;
+    animation: spin 1s linear infinite;
+    margin: 20px auto;
+}
+
+.details-loader .gis-loader {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 10px;
+}
+
+.details-loader {
+    display: none;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    background: rgba(255, 255, 255, 0.8);
+    padding: 20px;
+    border-radius: 50%;
+    z-index: 100;
+}
+
+@keyframes spin {
+    0% {
+        transform: rotate(0deg);
+    }
+
+    100% {
+        transform: rotate(360deg);
+    }
+}
+
+/* Loader caption below .gis-loader */
+.gis-loader-text {
+    text-align: center;
+    color: var(--primary-color);
+    font-size: 0.9em;
+    font-weight: 500;
+}
+
+/* Header & Layout Additions */
+.gis-app-body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    margin: 0;
+    background-color: var(--bg-light);
+    overflow: hidden;
+}
+
+.gis-header {
+    height: 70px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    width: 100%;
+    display: flex;
+    align-items: center;
+}
+
+.gis-header-container {
+    width: calc(100% - 40px);
+    max-width: none;
+    margin: 0 auto;
+    padding: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-sizing: border-box;
+}
+
+.gis-logo-link {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
+    transition: transform 0.2s ease;
+}
+
+    .gis-logo-link:hover {
+        transform: scale(1.02);
+    }
+
+.gis-header-logo {
+    height: 44px;
+    width: auto;
+    display: block;
+}
+
+.gis-nav {
+    display: flex;
+    gap: 30px;
+    align-items: center;
+    position: relative; /* anchor for the absolutely positioned dropdown menu */
+}
+
+.gis-nav-link {
+    color: var(--text-dark);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.95rem;
+    padding: 8px 0;
+    position: relative;
+    transition: color 0.2s ease;
+}
+
+    .gis-nav-link:hover {
+        color: var(--primary-color);
+    }
+
+    .gis-nav-link::after {
+        content: '';
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        width: 100%;
+        height: 2px;
+        background-color: var(--primary-color);
+        transform: scaleX(0);
+        transform-origin: right;
+        transition: transform 0.25s ease-out;
+    }
+
+    .gis-nav-link:hover::after {
+        transform: scaleX(1);
+        transform-origin: left;
+    }
+
+    .gis-nav-link.active {
+        color: var(--primary-color);
+    }
+
+        .gis-nav-link.active::after {
+            transform: scaleX(1);
+            background-color: var(--primary-color);
+        }
+
+/* Hamburger navigation toggle and its dropdown menu */
+.gis-nav-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 8px;
+    color: var(--text-dark);
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+    .gis-nav-toggle:hover,
+    .gis-nav-toggle[aria-expanded="true"] {
+        color: var(--primary-color);
+        border-color: var(--primary-color);
+        background: rgba(0, 0, 0, 0.02);
+    }
+
+    /* Wider variant for a control carrying a label (Log in / Profile) rather than an icon. Height, border,
+       radius, colour, hover and the open state are all inherited from the block above, so the labelled
+       control and the hamburger beside it cannot drift apart. */
+    .gis-nav-toggle.gis-nav-toggle-wide {
+        width: auto;
+        /* A button is border-box by default and an anchor is not, so without this the signed-out control
+           renders 2px taller than the hamburger beside it and sits a pixel higher. */
+        box-sizing: border-box;
+        gap: 8px;
+        padding: 0 14px;
+        font-family: var(--font-sans);
+        font-size: 0.85rem;
+        font-weight: 600;
+        /* The signed-out control is an <a>, which .gis-nav-toggle does not reset. */
+        text-decoration: none;
+    }
+
+    /* The hidden attribute must win over the inline-flex display above, exactly as for .gis-nav-menu below:
+       the header renders both the signed-out and the signed-in control and hides one of them. */
+    .gis-nav-toggle[hidden] {
+        display: none;
+    }
+
+.gis-nav-menu {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    min-width: 220px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+    z-index: 1100;
+}
+
+    /* The hidden attribute must win over the flex display above. */
+    .gis-nav-menu[hidden] {
+        display: none;
+    }
+
+    .gis-nav-menu .gis-nav-link {
+        display: block;
+        padding: 10px 14px;
+        border-radius: 6px;
+        white-space: nowrap;
+    }
+
+        /* The animated underline is designed for the old horizontal bar; suppress it in the dropdown. */
+        .gis-nav-menu .gis-nav-link::after {
+            display: none;
+        }
+
+        .gis-nav-menu .gis-nav-link:hover {
+            background: rgba(0, 0, 0, 0.04);
+            color: var(--primary-color);
+        }
+
+        .gis-nav-menu .gis-nav-link.active {
+            background: rgba(0, 0, 0, 0.05);
+            color: var(--primary-color);
+        }
+
+    /* Identity block at the top of the profile menu: the name over the e-mail, neither of them a menu item. */
+    .gis-nav-menu-identity {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        /* Aligned with .gis-nav-menu .gis-nav-link above, so the name sits over the items below it. */
+        padding: 10px 14px;
+        font-size: 0.9rem;
+        white-space: nowrap;
+    }
+
+        .gis-nav-menu-identity .text-muted {
+            font-size: 0.8rem;
+        }
+
+    /* Hairline between the identity block and the actions, in the menu's own border colour. */
+    .gis-nav-menu-separator {
+        border-top: 1px solid rgba(0, 0, 0, 0.08);
+        margin: 6px 4px;
+    }
+
+.gis-content-wrapper {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.gis-home-container {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    padding: 20px;
+    box-sizing: border-box;
+}
+
+/* Footer & Layout Additions */
+.gis-footer {
+    height: 70px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.03);
+    width: 100%;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    z-index: 1000;
+}
+
+.gis-footer-container {
+    width: calc(100% - 40px);
+    max-width: none;
+    margin: 0 auto;
+    padding: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-sizing: border-box;
+}
+
+.gis-footer-logo-link {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
+    transition: transform 0.2s ease;
+}
+
+    .gis-footer-logo-link:hover {
+        transform: scale(1.03);
+    }
+
+.gis-footer-logo {
+    height: 38px;
+    width: auto;
+    display: block;
+}
+
+.gis-footer-left {
+    flex: 1;
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+}
+
+.gis-footer-center {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+}
+
+.gis-footer-right {
+    flex: 1;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+}
+
+.gis-footer-link {
+    color: var(--primary-color);
+    text-decoration: none;
+    font-weight: 600;
+    transition: color 0.2s ease, text-decoration 0.2s ease;
+}
+
+    .gis-footer-link:hover {
+        color: var(--primary-hover);
+        text-decoration: underline;
+    }
+
+@media (max-width: 768px) {
+    .gis-footer {
+        height: auto;
+        padding: 20px 0;
+    }
+
+    .gis-footer-container {
+        flex-direction: column;
+        gap: 15px;
+        text-align: center;
+    }
+
+    .gis-footer-left, .gis-footer-center, .gis-footer-right {
+        justify-content: center;
+    }
+}
+
+/* Custom Styled Tooltip */
+.gis-tooltip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+    .gis-tooltip .gis-tooltiptext {
+        visibility: hidden;
+        width: 240px;
+        background-color: rgba(51, 51, 51, 0.95);
+        color: #ffffff;
+        text-align: center;
+        border-radius: 6px;
+        padding: 8px 12px;
+        position: absolute;
+        z-index: 1000;
+        bottom: 130%; /* Position the tooltip above the icon */
+        left: 50%;
+        transform: translateX(-50%);
+        opacity: 0;
+        transition: opacity 0.2s ease-in-out, transform 0.2s ease-in-out;
+        font-size: 0.8rem;
+        font-family: var(--font-sans);
+        font-weight: 500;
+        line-height: 1.4;
+        box-shadow: var(--shadow-default);
+        pointer-events: none;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        white-space: normal;
+    }
+
+        .gis-tooltip .gis-tooltiptext::after {
+            content: "";
+            position: absolute;
+            top: 100%; /* At the bottom of the tooltip */
+            left: 50%;
+            margin-left: -6px;
+            border-width: 6px;
+            border-style: solid;
+            border-color: rgba(51, 51, 51, 0.95) transparent transparent transparent;
+        }
+
+    .gis-tooltip:hover .gis-tooltiptext {
+        visibility: visible;
+        opacity: 1;
+        transform: translateX(-50%) translateY(-2px);
+    }
+
+/* Text & layout utilities */
+.text-center {
+    text-align: center;
+}
+
+.text-muted {
+    color: var(--text-muted);
+}
+
+.text-success {
+    color: var(--success-color);
+}
+
+.text-danger {
+    color: var(--danger-color);
+}
+
+.fw-medium {
+    font-weight: 500;
+}
+
+.fw-bold {
+    font-weight: bold;
+}
+
+/* Empty-state and placeholder messages */
+.gis-empty-state {
+    padding: 20px;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.gis-placeholder {
+    padding: 40px;
+    text-align: center;
+    color: var(--text-gray-light);
+}
+
+.gis-placeholder-icon {
+    font-size: 48px;
+    font-style: normal;
+    display: block;
+    margin-bottom: 10px;
+}
+
+/* ==========================================================================
+   Phone layout and touch ergonomics of the shell. Keep this block LAST in digi-web.css:
+   several rules win by source order over equally specific rules above.
+   ========================================================================== */
+
+/* 100vh is taller than the visible area while a mobile browser shows its toolbar, which pushes the
+   footer below the fold of a body that never scrolls. dvh tracks the visible area; vh is the fallback. */
+.gis-app-body {
+    height: 100vh;
+    height: 100dvh;
+}
+
+/* A landscape phone is ~375px tall: the dropdown must scroll inside itself, the body never does. */
+.gis-nav-menu {
+    max-height: calc(100vh - 90px);
+    max-height: calc(100dvh - 90px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* A long name or e-mail (nowrap) pushed the profile menu past the left edge of a phone. */
+.gis-nav-menu {
+    max-width: calc(100vw - 40px);
+    box-sizing: border-box;
+}
+
+.gis-nav-menu-identity {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+    /* --- Footer: one compact row of a known height. --- */
+    .gis-footer {
+        height: 64px;
+        padding: 0;
+    }
+
+    .gis-footer-container {
+        flex-direction: row;
+        gap: 12px;
+        text-align: left;
+    }
+
+    .gis-footer-left {
+        flex: 0 0 auto;
+    }
+
+    .gis-footer-center {
+        flex: 1 1 auto;
+        min-width: 0;
+        justify-content: flex-start;
+        text-align: left;
+        font-size: 0.75rem;
+    }
+
+    .gis-footer-right {
+        display: none;
+    }
+
+    .gis-footer-logo {
+        height: 28px;
+    }
+
+    /* --- Cards and tables: max-width % plus padding in a content-box overflowed the viewport. --- */
+    .gis-table-container,
+    .gis-table-container.margin-large {
+        box-sizing: border-box;
+        max-width: none;
+        margin: 12px;
+        padding: 12px;
+    }
+
+    .gis-panel {
+        width: auto;
+        max-width: none;
+        margin: 12px;
+    }
+
+    .gis-card {
+        padding: 16px;
+    }
+
+    .gis-about-card {
+        padding: 24px 16px;
+        box-sizing: border-box;
+    }
+
+    /* --- Details header: info beside a rigid 320px drawing becomes info above the drawing. --- */
+    .gis-main-content {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 16px;
+    }
+
+    .gis-visual-side {
+        flex: 0 0 auto;
+    }
+
+    /* --- Property tables: 360px + 400px column minimums made every table 808px wide. --- */
+    .gis-property-table td {
+        padding: 8px;
+    }
+
+    .gis-property-table td.property-label {
+        width: 40%;
+        min-width: 0;
+    }
+
+    .gis-property-table td:not(.property-label) {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .gis-table thead th,
+    .gis-table td {
+        padding: 8px;
+    }
+}
+
+/* Touch devices only: the 28px "height 3" control rhythm is a mouse rhythm. Desktop is untouched. */
+@media (pointer: coarse) {
+    .gis-nav-toggle {
+        width: 48px;
+        height: 48px;
+    }
+
+    .gis-nav-menu .gis-nav-link {
+        display: flex;
+        align-items: center;
+        min-height: 48px;
+        box-sizing: border-box;
+    }
+
+    .gis-button {
+        min-height: 48px;
+        box-sizing: border-box;
+        justify-content: center;
+    }
+
+    .gis-logo-link {
+        min-height: 48px;
+    }
+}
+
+/* JSON inspector (json-tree.js, this repository) and the modal dialogs it and the viewer panels open (.gis-modal*),
+   moved unchanged from DiGi.GIS.WebAPI.UI gis-theme.css so every host of json-tree.js gets its styles. */
+/* --- JSON inspector (json-tree.js) ------------------------------------------------------------ */
+.json-tree {
+    --jt-indent: 16px;
+    --jt-key: #1f3a5f;
+    --jt-string: #0a7d3e;
+    --jt-number: #0451a5;
+    --jt-boolean: #8a2be2;
+    --jt-null: #8a8a8a;
+    --jt-type-bg: #eef3f8;
+    --jt-type-fg: #3d5a80;
+    --jt-guide: rgba(128, 128, 128, 0.22);
+    --jt-row-hover: var(--bg-table-hover);
+    --jt-row-selected: var(--primary-light);
+    --jt-match: #fff3bf;
+    --jt-match-current: #ffd43b;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--border-color-light);
+    border-radius: 6px;
+    background: var(--bg-card);
+    font-size: 0.82rem;
+    overflow: hidden;
+}
+
+    .json-tree [hidden] {
+        display: none !important;
+    }
+
+.jt-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    padding: 6px;
+    border-bottom: 1px solid var(--border-color-light);
+    background: var(--bg-table-zebra);
+}
+
+.jt-search {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 1 1 150px;
+    min-width: 0;
+}
+
+    .jt-search input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 26px;
+        box-sizing: border-box;
+        padding: 3px 8px;
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        font-family: var(--font-sans);
+        font-size: 0.8rem;
+        background: var(--bg-card);
+    }
+
+        .jt-search input:focus {
+            outline: 2px solid var(--primary-light);
+            border-color: var(--primary-color);
+        }
+
+.jt-match-counter {
+    flex: 0 0 auto;
+    padding: 0 4px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+    .jt-match-counter.jt-no-match {
+        color: var(--danger-color);
+    }
+
+.jt-actions-bar {
+    display: flex;
+    gap: 2px;
+    margin-left: auto;
+}
+
+.jt-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+    .jt-tool:hover:not(:disabled) {
+        background: var(--bg-card);
+        border-color: var(--border-color-light);
+        color: var(--primary-color);
+    }
+
+    .jt-tool:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: -1px;
+    }
+
+    .jt-tool:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    .jt-tool.jt-active {
+        background: var(--primary-light);
+        border-color: var(--primary-color);
+        color: var(--primary-color);
+    }
+
+    .jt-tool.jt-copied {
+        color: var(--success-color);
+    }
+
+    .jt-tool.jt-tool-inline {
+        width: 22px;
+        height: 22px;
+    }
+
+.jt-icon {
+    display: inline-flex;
+    line-height: 0;
+}
+
+.jt-header {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-color-light);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.jt-header-type {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+}
+
+.jt-header-namespace {
+    color: var(--text-gray-light);
+    font-size: 0.72rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.jt-header-reference {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+}
+
+.jt-header-label {
+    flex: 0 0 auto;
+    font-weight: 600;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding-top: 3px;
+}
+
+.jt-header-reference-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--text-dark);
+    word-break: break-all;
+    padding-top: 2px;
+    /* DiGi references run to a few hundred characters: two lines until clicked. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+    .jt-header-reference-text.jt-expanded {
+        display: block;
+        -webkit-line-clamp: unset;
+        line-clamp: none;
+    }
+
+.jt-body {
+    /* Resizable by its bottom-right handle; dvh follows the visible viewport on phones. */
+    height: 360px;
+    min-height: 120px;
+    max-height: 80vh;
+    max-height: 80dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    resize: vertical;
+    padding: 4px 0;
+    font-family: Consolas, 'Cascadia Mono', 'SF Mono', Menlo, var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.5;
+}
+
+.jt-empty {
+    padding: 8px 10px;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: 0.85rem;
+}
+
+.jt-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+    .jt-list:not(.jt-root) {
+        background-image: linear-gradient(var(--jt-guide), var(--jt-guide));
+        background-repeat: no-repeat;
+        background-size: 1px 100%;
+        background-position: calc(var(--jt-depth) * var(--jt-indent) + 14px) 0;
+    }
+
+.jt-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-height: 22px;
+    box-sizing: border-box;
+    padding: 1px 6px 1px calc(var(--jt-depth) * var(--jt-indent) + 6px);
+    cursor: default;
+    white-space: nowrap;
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+}
+
+    .jt-row:hover {
+        background: var(--jt-row-hover);
+    }
+
+    .jt-row.jt-selected {
+        background: var(--jt-row-selected);
+    }
+
+    .jt-row:focus {
+        outline: none;
+    }
+
+    .jt-row:focus-visible {
+        box-shadow: inset 2px 0 0 var(--primary-color);
+    }
+
+    .jt-row.jt-match {
+        background: var(--jt-match);
+    }
+
+    .jt-row.jt-match-current {
+        background: var(--jt-match-current);
+    }
+
+    .jt-row mark {
+        background: rgba(255, 196, 0, 0.55);
+        color: inherit;
+        border-radius: 2px;
+        padding: 0;
+    }
+
+.jt-item[aria-expanded] > .jt-row {
+    cursor: pointer;
+}
+
+.jt-caret {
+    flex: 0 0 14px;
+    width: 14px;
+    align-self: center;
+    display: inline-flex;
+    justify-content: center;
+    color: var(--text-gray-light);
+    transition: transform 0.12s ease;
+}
+
+.jt-item[aria-expanded="true"] > .jt-row > .jt-caret {
+    transform: rotate(90deg);
+}
+
+.jt-key {
+    flex: 0 0 auto;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--jt-key);
+    font-weight: 600;
+}
+
+    .jt-key::after {
+        content: ':';
+        color: var(--text-gray-light);
+        font-weight: 400;
+    }
+
+    .jt-key.jt-index {
+        color: var(--text-gray-light);
+        font-weight: 400;
+    }
+
+    .jt-key.jt-key-type {
+        color: var(--text-gray-light);
+        font-style: italic;
+    }
+
+.jt-raw .jt-key::after {
+    content: none;
+}
+
+.jt-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.jt-string {
+    color: var(--jt-string);
+}
+
+.jt-number {
+    color: var(--jt-number);
+}
+
+.jt-boolean {
+    color: var(--jt-boolean);
+}
+
+.jt-null {
+    color: var(--jt-null);
+    font-style: italic;
+}
+
+.jt-type {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--jt-type-bg);
+    color: var(--jt-type-fg);
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.6;
+}
+
+    .jt-type.jt-type-root {
+        flex: 0 0 auto;
+        font-size: 0.8rem;
+        padding: 1px 8px;
+        background: var(--primary-light);
+        color: var(--primary-color);
+    }
+
+.jt-meta {
+    flex: 0 0 auto;
+    color: var(--text-gray-light);
+    font-size: 0.72rem;
+}
+
+.jt-preview {
+    /* Takes only the space left after the key, type and count. */
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-muted);
+    font-size: 0.74rem;
+}
+
+.jt-item[aria-expanded="true"] > .jt-row > .jt-preview {
+    visibility: hidden;
+}
+
+/* Row actions: shown on hover or for the selected row, laid over the end of the row. */
+.jt-row-actions {
+    display: none;
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    gap: 1px;
+    padding-left: 12px;
+    background: linear-gradient(to right, transparent, var(--jt-row-hover) 10px);
+}
+
+    .jt-row-actions .jt-tool {
+        width: 20px;
+        height: 20px;
+    }
+
+.jt-row:hover > .jt-row-actions,
+.jt-row.jt-selected > .jt-row-actions {
+    display: inline-flex;
+}
+
+.jt-row.jt-selected > .jt-row-actions {
+    background: linear-gradient(to right, transparent, var(--jt-row-selected) 10px);
+}
+
+.jt-empty-container {
+    padding: 1px 6px 1px calc(var(--jt-depth, 0) * var(--jt-indent) + 42px);
+    color: var(--text-gray-light);
+    font-style: italic;
+}
+
+.jt-more {
+    padding: 2px 6px 2px calc(var(--jt-depth, 0) * var(--jt-indent) + 42px);
+}
+
+.jt-more-button {
+    border: 1px dashed var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-card);
+    color: var(--primary-color);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    padding: 2px 8px;
+    cursor: pointer;
+}
+
+    .jt-more-button:hover {
+        border-color: var(--primary-color);
+    }
+
+.jt-raw {
+    margin: 0;
+    padding: 4px 10px;
+    font: inherit;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+    .jt-raw .jt-key {
+        font-weight: 400;
+    }
+
+.jt-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px 3px 8px;
+    border-top: 1px solid var(--border-color-light);
+    background: var(--bg-table-zebra);
+    min-width: 0;
+}
+
+.jt-status-path {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+    font-family: Consolas, 'Cascadia Mono', 'SF Mono', Menlo, var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+/* Pop-out window: a tall modal whose inspector body fills the remaining height. */
+.jt-window-overlay[hidden] {
+    display: none;
+}
+
+.gis-modal.jt-window {
+    height: 86vh;
+    height: 86dvh;
+    max-width: 1200px;
+    padding: 12px;
+}
+
+    .gis-modal.jt-window .json-tree {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+
+    .gis-modal.jt-window .jt-body {
+        flex: 1 1 auto;
+        height: auto;
+        max-height: none;
+        resize: none;
+    }
+
+.jt-window-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+/* Modal dialogs (communication calculation inputs, antenna placement, selection export). */
+.gis-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.gis-modal {
+    width: 320px;
+    max-width: 90vw;
+    /* Cancel the gis-card bottom margin so flex centering in the overlay is exact. */
+    margin: 0;
+}
+
+    /* The scattering matrix modal. Sized to the viewport rather than to its content: one delay is a
+       handful of bins and the combined entry is tens of rows by hundreds of columns, so a content
+       sized modal resizes on every change of the delay selector. A fixed width and height keep it
+       still, and the matrix area below scrolls inside it. */
+    .gis-modal.gis-modal-wide {
+        width: 1800px;
+        max-width: 95vw;
+        height: 68vh;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+    }
+
+@media (max-width: 768px) {
+    .gis-modal.gis-modal-wide {
+        height: 85vh;
+        height: 85dvh;
+    }
+}

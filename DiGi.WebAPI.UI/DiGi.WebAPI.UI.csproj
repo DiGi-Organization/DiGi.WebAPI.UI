@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<OutputPath>..\bin\</OutputPath>
+		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+		<AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+		<Nullable>enable</Nullable>
+		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- MathNet.Numerics is a NuGet dependency of DiGi.Math, reached through the DiGi.Geometry HintPath below. -->
+		<PackageReference Include="MathNet.Numerics" Version="5.0.0" />
+		<!-- NetTopologySuite is a NuGet dependency of DiGi.Geometry (referenced via HintPath), so it must be re-added here to reach the application output. -->
+		<PackageReference Include="NetTopologySuite" Version="2.6.0" />
+		<!-- QuikGraph is a NuGet dependency of DiGi.Geometry (referenced via HintPath), so it must be re-added here to reach the application output. -->
+		<PackageReference Include="QuikGraph" Version="2.5.0" />
+		<!-- Serilog.Extensions.Logging routes this application's ILogger output into the daily file of DiGi.Serilog (see Program.cs). -->
+		<PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
+		<!-- Serilog.Sinks.File is a NuGet dependency of DiGi.Serilog (referenced via HintPath), so it must be re-added here to reach the application output. -->
+		<PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+		<!-- SharpGLTF is a NuGet dependency of DiGi.GLTF (referenced via HintPath), so it must be re-added here to reach the application output. -->
+		<PackageReference Include="SharpGLTF.Toolkit" Version="1.0.6" />
+	</ItemGroup>
+
+	<!-- Shared web assets are owned by other repositories and synchronized into wwwroot at build time (the static-asset
+	     analogue of the HintPath references). The copies are git-tracked and never edited here. -->
+	<!-- Base site shell: digi-web.css, json-tree.js, http-refusal.js (DiGi.WebAPI). -->
+	<Target Name="CopyDiGiWebAssets" BeforeTargets="Build">
+		<ItemGroup>
+			<DiGiWebAsset Include="$(ProjectDir)..\..\DiGi.WebAPI\DiGi.WebAPI\wwwroot\**\*.*" />
+		</ItemGroup>
+		<Copy SourceFiles="@(DiGiWebAsset)" DestinationFiles="@(DiGiWebAsset->'$(ProjectDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!-- 3D viewer: gltf-viewer-core.js, gltf-viewer-panels.js, gltf-viewer.css (DiGi.GLTF.WebAPI). -->
+	<Target Name="CopyGLTFViewerAssets" BeforeTargets="Build">
+		<ItemGroup>
+			<GLTFViewerAsset Include="$(ProjectDir)..\..\DiGi.GLTF.WebAPI\DiGi.GLTF.WebAPI\wwwroot\**\*.*" />
+		</ItemGroup>
+		<Copy SourceFiles="@(GLTFViewerAsset)" DestinationFiles="@(GLTFViewerAsset->'$(ProjectDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+	</Target>
+
+	<!-- The application runs from ..\bin (IIS and BuildAll), so the static files go beside it. -->
+	<Target Name="CopyWwwroot" AfterTargets="Build">
+		<ItemGroup>
+			<_WwwrootFiles Include="$(ProjectDir)wwwroot\**\*.*" />
+		</ItemGroup>
+		<Copy SourceFiles="@(_WwwrootFiles)" DestinationFiles="@(_WwwrootFiles->'$(OutputPath)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+	</Target>
+
+	<ItemGroup>
+		<Reference Include="DiGi.Core">
+			<HintPath>..\..\DiGi.Core\bin\DiGi.Core.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.Geometry">
+			<HintPath>..\..\DiGi.Geometry\bin\DiGi.Geometry.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.Geometry.Object">
+			<HintPath>..\..\DiGi.Geometry\bin\DiGi.Geometry.Object.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.Geometry.Visual">
+			<HintPath>..\..\DiGi.Geometry.Visual\bin\DiGi.Geometry.Visual.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.GLTF">
+			<HintPath>..\..\DiGi.GLTF\bin\DiGi.GLTF.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.Serilog">
+			<HintPath>..\..\DiGi.Serilog\bin\DiGi.Serilog.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.WebAPI">
+			<HintPath>..\..\DiGi.WebAPI\bin\DiGi.WebAPI.dll</HintPath>
+		</Reference>
+	</ItemGroup>
+
+</Project>

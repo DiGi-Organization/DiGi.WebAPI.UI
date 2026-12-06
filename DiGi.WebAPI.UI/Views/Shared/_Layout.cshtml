@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - DiGi</title>
+    <meta name="description" content="@(ViewData["Description"] ?? "DiGi tools by DigiProject.")" />
+    <meta name="robots" content="@(ViewData["Robots"] ?? "index, follow")" />
+    <link rel="canonical" href="@(Context.Request.Scheme + "://" + Context.Request.Host + Context.Request.Path)" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="@ViewData["Title"] - DiGi" />
+    <meta property="og:description" content="@(ViewData["Description"] ?? "DiGi tools by DigiProject.")" />
+    <meta property="og:url" content="@(Context.Request.Scheme + "://" + Context.Request.Host + Context.Request.Path)" />
+
+    @* Shared shell first (owned by DiGi.WebAPI, copied at build), then the page's own sheets, then this site's rules. *@
+    <link rel="stylesheet" href="~/css/digi-web.css" asp-append-version="true" />
+    @await RenderSectionAsync("Styles", required: false)
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <script>
+        window.AppBaseUrl = '@Url.Content("~/")';
+    </script>
+</head>
+<body class="gis-app-body">
+    @* Remember the header/footer collapse across pages (localStorage is per origin). Applied before the header is parsed
+       so a returning visitor sees the collapsed layout on the first frame. This only reads; the toggle below writes. *@
+    <script>
+        (function () {
+            'use strict';
+            try {
+                if (window.localStorage.getItem('digi-layout-collapsed') === 'true') {
+                    document.body.classList.add('gis-layout-collapsed');
+                }
+            } catch (error) {
+                // Blocked or private storage: keep the default (visible) layout.
+            }
+        })();
+    </script>
+    @{
+        string currentPath = Context.Request.Path.Value ?? "";
+    }
+    <header class="gis-header">
+        <div class="gis-header-container">
+            <a href="~/" class="gis-logo-link digi-logo-text" aria-label="DiGi - main menu">DiGi</a>
+            <nav class="gis-nav">
+                <button type="button" id="gis-nav-toggle" class="gis-nav-toggle" aria-label="Open navigation menu" aria-haspopup="true" aria-expanded="false" aria-controls="gis-nav-menu">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-hidden="true">
+                        <line x1="4" x2="20" y1="6" y2="6" />
+                        <line x1="4" x2="20" y1="12" y2="12" />
+                        <line x1="4" x2="20" y1="18" y2="18" />
+                    </svg>
+                </button>
+                <div id="gis-nav-menu" class="gis-nav-menu" role="menu" hidden>
+                    <a href="~/view3d" role="menuitem" class="gis-nav-link @(currentPath.StartsWith("/view3d", StringComparison.OrdinalIgnoreCase) ? "active" : "")">3D View</a>
+                    <a href="~/about" role="menuitem" class="gis-nav-link @(currentPath.StartsWith("/about", StringComparison.OrdinalIgnoreCase) ? "active" : "")">About</a>
+                </div>
+            </nav>
+        </div>
+    </header>
+    <button type="button" id="gis-layout-toggle" class="gis-layout-toggle" aria-label="Toggle header and footer" title="Toggle header and footer">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="gis-layout-toggle-icon">
+            <polyline points="18 15 12 9 6 15"></polyline>
+        </svg>
+    </button>
+    <main class="gis-content-wrapper">
+        @RenderBody()
+    </main>
+    <footer class="gis-footer">
+        <div class="gis-footer-container">
+            <div class="gis-footer-left">
+                <a href="https://digiproject.uk" class="gis-footer-link">DigiProject</a>
+            </div>
+            <div class="gis-footer-center">
+                <span class="gis-footer-copyright">
+                    Copyright @@ 2026 - DigiProject.
+                </span>
+            </div>
+            <div class="gis-footer-right">
+                <!-- Spacer for centering -->
+            </div>
+        </div>
+    </footer>
+    <script>
+        (function () {
+            var toggle = document.getElementById('gis-nav-toggle');
+            var menu = document.getElementById('gis-nav-menu');
+            if (!toggle || !menu) {
+                return;
+            }
+
+            function setOpen(open) {
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                menu.hidden = !open;
+            }
+
+            toggle.addEventListener('click', function (event) {
+                event.stopPropagation();
+                setOpen(menu.hidden);
+            });
+
+            document.addEventListener('click', function (event) {
+                if (!menu.hidden && !menu.contains(event.target) && !toggle.contains(event.target)) {
+                    setOpen(false);
+                }
+            });
+
+            document.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape' && !menu.hidden) {
+                    setOpen(false);
+                    toggle.focus();
+                }
+            });
+        })();
+
+        (function () {
+            var layoutToggle = document.getElementById('gis-layout-toggle');
+            if (!layoutToggle) {
+                return;
+            }
+            layoutToggle.addEventListener('click', function () {
+                var collapsed = document.body.classList.toggle('gis-layout-collapsed');
+                try {
+                    window.localStorage.setItem('digi-layout-collapsed', collapsed ? 'true' : 'false');
+                } catch (error) {
+                    // A blocked store only loses the preference; the UI still toggles.
+                }
+
+                // Resize the 3D viewport now and after the 300 ms CSS transition.
+                window.dispatchEvent(new Event('resize'));
+                setTimeout(function () {
+                    window.dispatchEvent(new Event('resize'));
+                }, 300);
+            });
+        })();
+    </script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

@@ -1,0 +1,156 @@
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@{
+    ViewData["Title"] = "3D View";
+    ViewData["Description"] = "Load DiGi JSON files and view every geometry and visual object in them in 3D, with selection, properties and lighting.";
+}
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/gltf-viewer.css" asp-append-version="true" />
+}
+
+<div class="gis-panel gis-panel-full">
+    <div class="gltf-layout">
+        <aside id="gltf-left-panel" class="gltf-left-panel">
+            @* Data: the JSON files of the scene. Load adds files and converts all loaded files into one scene. *@
+            <div class="gis-card gltf-card" data-expanded="true">
+                <h3 class="gltf-card-title">Data</h3>
+                <input type="file" id="view3d-files" accept=".json,application/json" multiple hidden />
+                <button type="button" id="view3d-load" class="gis-button">Load</button>
+                <ul id="view3d-file-list" class="view3d-file-list" aria-label="Loaded files"></ul>
+                <div id="view3d-message" class="gltf-muted view3d-message" role="status" hidden></div>
+                <button type="button" id="view3d-clear" class="gis-button" disabled>Clear</button>
+            </div>
+
+            <div class="gis-card gltf-card">
+                <h3 class="gltf-card-title">Controls</h3>
+                <div class="gltf-controls-list">
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Middle drag</span>
+                        <span class="gltf-control-val">Pan</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Shift + Middle drag</span>
+                        <span class="gltf-control-val">Orbit</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Scroll wheel</span>
+                        <span class="gltf-control-val">Zoom</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Left drag (L &rarr; R)</span>
+                        <span class="gltf-control-val">Window select</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Left drag (R &rarr; L)</span>
+                        <span class="gltf-control-val">Crossing select</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Right click</span>
+                        <span class="gltf-control-val">Context menu</span>
+                    </div>
+                </div>
+            </div>
+
+            @* The viewer engine mounts its environment controls (gizmo, ground, shade, fog, view range) here. *@
+            <div class="gis-card gltf-card">
+                <h3 class="gltf-card-title">Settings</h3>
+                <div id="gltf-settings"></div>
+            </div>
+        </aside>
+
+        <div id="gltf-left-resizer" class="gltf-resizer" role="separator" aria-label="Resize left panels"></div>
+
+        @* No data-glb-url: the scene comes from the upload (view3d.js posts the files to data-post-url). *@
+        <div id="gltf-viewer-container"
+             data-status-terminal="true"
+             data-post-url="@Url.Content("~/view3d/glb")"
+             data-summary-header="@DiGi.WebAPI.UI.Constants.Default.View3DSummaryHeaderName">
+            <div id="view3d-empty" class="gltf-loader view3d-empty">
+                <p class="gis-loader-text">Load JSON files to view their geometry</p>
+            </div>
+            <div id="gltf-loader" class="gltf-loader" hidden>
+                <div class="gis-loader"></div>
+                <p class="gis-loader-text">Converting files&hellip;</p>
+            </div>
+            <button type="button" id="gltf-left-panel-toggle" class="gltf-left-panel-toggle" title="Hide controls" aria-label="Hide controls" aria-controls="gltf-left-panel" aria-expanded="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                </svg>
+            </button>
+            <button type="button" id="gltf-panel-toggle" class="gltf-panel-toggle" title="Hide panel" aria-label="Hide panel" aria-controls="gltf-side-panel" aria-expanded="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                </svg>
+            </button>
+        </div>
+
+        <div id="gltf-resizer" class="gltf-resizer" role="separator" aria-label="Resize panels"></div>
+
+        @* Cards in alphabetical order by title; Selection appears when something is selected. *@
+        <aside id="gltf-side-panel" class="gltf-side-panel">
+            <div class="gis-card gltf-card" data-expanded="true">
+                <h3 class="gltf-card-title">General</h3>
+                <div id="view3d-general" class="gltf-properties">
+                    <span class="gltf-muted">No files loaded.</span>
+                </div>
+                <button type="button" id="view3d-general-details" class="gis-button" disabled>Details</button>
+            </div>
+
+            @* No date or time: the light is placed by its two angles. *@
+            <div class="gis-card gltf-card">
+                <h3 class="gltf-card-title">Lighting</h3>
+                <label class="gltf-slider-label">Light horizontal angle <span id="view3d-light-horizontal-value"></span>
+                    <input type="range" id="view3d-light-horizontal" min="0" max="360" step="1" />
+                </label>
+                <label class="gltf-slider-label">Light vertical angle <span id="view3d-light-vertical-value"></span>
+                    <input type="range" id="view3d-light-vertical" min="2" max="90" step="1" />
+                </label>
+                <label class="gltf-slider-label">Light intensity <span id="view3d-light-intensity-value"></span>
+                    <input type="range" id="view3d-light-intensity" min="0" max="5" step="0.1" />
+                </label>
+                <label class="gltf-slider-label">Ambient intensity <span id="view3d-ambient-intensity-value"></span>
+                    <input type="range" id="view3d-ambient-intensity" min="0" max="2" step="0.05" />
+                </label>
+            </div>
+
+            <div class="gis-card gltf-card" data-expanded="true">
+                <h3 class="gltf-card-title">Properties</h3>
+                <div id="gltf-properties" class="gltf-properties">
+                    <span class="gltf-muted">Click an object or drag a selection rectangle in the 3D view. Properties are displayed when exactly one object is selected.</span>
+                </div>
+            </div>
+
+            <div class="gis-card gltf-card">
+                <h3 class="gltf-card-title">Scene</h3>
+                <div id="gltf-scene-info" class="gltf-properties">
+                    <span class="gltf-muted">No scene.</span>
+                </div>
+            </div>
+
+            <div class="gis-card gltf-card" id="view3d-selection-card" data-expanded="true" hidden>
+                <h3 class="gltf-card-title">Selection</h3>
+                <div id="view3d-selection-count" class="gltf-muted"></div>
+                <button type="button" id="view3d-selection-details" class="gis-button">Details</button>
+                <button type="button" id="view3d-selection-export" class="gis-button">Export</button>
+            </div>
+        </aside>
+    </div>
+</div>
+
+@section Scripts {
+    @* The '!' prefix opts this element out of tag helper processing, which would strip type="importmap". *@
+    <!script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+                "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8/build/index.module.js",
+                "gltf-viewer-core": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-viewer-core.js")",
+                "gltf-viewer-panels": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-viewer-panels.js")",
+                "http-refusal": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/http-refusal.js")",
+                "json-tree": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/json-tree.js")"
+            }
+        }
+    </!script>
+    <script type="module" src="~/js/view3d.js" asp-append-version="true"></script>
+}

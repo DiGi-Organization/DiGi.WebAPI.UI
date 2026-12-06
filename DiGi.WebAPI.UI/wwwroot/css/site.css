@@ -1,0 +1,163 @@
+/* digi.digiproject.uk - rules of this site only. The shell (header, footer, cards, buttons, tables) comes from
+   digi-web.css (DiGi.WebAPI) and the viewer from gltf-viewer.css (DiGi.GLTF.WebAPI), both copied at build. */
+
+/* Header word mark in place of a logo image. */
+.digi-logo-text {
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--primary-color);
+}
+
+/* Main menu */
+.button-container {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 300px;
+    max-width: 100%;
+}
+
+.back-button {
+    margin-top: 30px;
+    display: block;
+    text-decoration: none;
+    color: var(--primary-color);
+    font-weight: 600;
+    transition: color 0.2s;
+}
+
+    .back-button:hover {
+        color: var(--primary-hover);
+        text-decoration: underline;
+    }
+
+/* Header and footer collapse tab */
+.gis-layout-toggle {
+    position: absolute;
+    top: 70px;
+    left: 50%;
+    transform: translate(-50%, 0);
+    z-index: 1001;
+    width: 50px;
+    height: 24px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-top: none;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.03);
+    color: var(--text-dark);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: top 0.3s ease, background 0.2s ease, color 0.2s ease;
+}
+
+    .gis-layout-toggle:hover {
+        background: #ffffff;
+        color: var(--primary-color);
+    }
+
+.gis-layout-toggle-icon {
+    transition: transform 0.3s ease;
+}
+
+.gis-header {
+    transition: margin-top 0.3s ease, transform 0.3s ease;
+}
+
+.gis-footer {
+    transition: margin-bottom 0.3s ease, transform 0.3s ease;
+}
+
+.gis-layout-collapsed .gis-header {
+    margin-top: -70px;
+    transform: translateY(-100%);
+}
+
+.gis-layout-collapsed .gis-footer {
+    margin-bottom: -70px;
+    transform: translateY(100%);
+}
+
+.gis-layout-collapsed .gis-layout-toggle {
+    top: 0;
+}
+
+.gis-layout-collapsed .gis-layout-toggle-icon {
+    transform: rotate(180deg);
+}
+
+/* 3D View page */
+.gis-panel.gis-panel-full {
+    width: calc(100% - 40px);
+    max-width: none;
+    margin: 20px auto;
+}
+
+/* .gltf-loader sets display: flex, which would win over the hidden attribute. */
+.gltf-loader[hidden] {
+    display: none;
+}
+
+.view3d-empty {
+    background: transparent;
+}
+
+.view3d-file-list {
+    list-style: none;
+    margin: 8px 0;
+    padding: 0;
+    font-size: 0.85rem;
+}
+
+    .view3d-file-list li {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 3px 0;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+.view3d-file-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.view3d-message {
+    margin: 6px 0;
+    color: var(--danger-color, #b42318);
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+    .gis-panel.gis-panel-full {
+        width: auto;
+        margin: 12px;
+    }
+
+    .back-button {
+        margin-top: 16px;
+        padding: 14px 0;
+    }
+
+    .gis-layout-collapsed .gis-footer {
+        margin-bottom: -64px;
+    }
+}
+
+@media (pointer: coarse) {
+    /* The collapse tab stays a slim 24px visual; the tap area grows around it. */
+    .gis-layout-toggle::before {
+        content: '';
+        position: absolute;
+        inset: -4px -8px -20px -8px;
+    }
+}

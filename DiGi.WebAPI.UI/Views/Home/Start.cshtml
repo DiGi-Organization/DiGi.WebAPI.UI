@@ -1,0 +1,15 @@
+@{
+    ViewData["Title"] = "Main Menu";
+    ViewData["Description"] = "DiGi tools by DigiProject: view the geometry of DiGi JSON files in 3D.";
+}
+
+<div class="gis-home-container">
+    <div class="button-container">
+        <button type="button" class="gis-menu-btn" onclick="window.location.href='@Url.Content("~/view3d")'">
+            3D View
+        </button>
+        <button type="button" class="gis-menu-btn" onclick="window.location.href='@Url.Content("~/about")'">
+            About
+        </button>
+    </div>
+</div>
