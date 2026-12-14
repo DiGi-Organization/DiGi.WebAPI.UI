@@ -10,9 +10,14 @@
 
 <div class="gis-panel gis-panel-full">
     <div class="gltf-layout">
-        @* Left panel: Modify first (edit mode only, filled by initEditPanels), then Data and General (the scene and its
-           counts), Controls and Settings. *@
+        @* Left panel: Create and Modify first (edit mode only, filled by initEditPanels), then Data and General (the
+           scene and its counts), Controls and Settings. *@
         <aside id="gltf-left-panel" class="gltf-left-panel">
+            <div class="gis-card gltf-card" id="view3d-create-card" data-expanded="true" hidden>
+                <h3 class="gltf-card-title">Create</h3>
+                <div id="view3d-create"></div>
+            </div>
+
             <div class="gis-card gltf-card" id="view3d-modify-card" data-expanded="true" hidden>
                 <h3 class="gltf-card-title">Modify</h3>
                 <div id="view3d-modify"></div>
@@ -149,14 +154,9 @@
 
         <div id="gltf-resizer" class="gltf-resizer" role="separator" aria-label="Resize panels"></div>
 
-        @* Create first (edit mode only, filled by initEditPanels), then the cards in alphabetical order by title;
-           Selection appears when something is selected. Modify and General are in the left panel. *@
+        @* The cards in alphabetical order by title; Selection appears when something is selected. Create, Modify and
+           General are in the left panel. *@
         <aside id="gltf-side-panel" class="gltf-side-panel">
-            <div class="gis-card gltf-card" id="view3d-create-card" data-expanded="true" hidden>
-                <h3 class="gltf-card-title">Create</h3>
-                <div id="view3d-create"></div>
-            </div>
-
             @* No date or time: the light is placed by its two angles. *@
             <div class="gis-card gltf-card">
                 <h3 class="gltf-card-title">Lighting</h3>

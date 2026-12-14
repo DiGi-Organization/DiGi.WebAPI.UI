@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import {
-    vec, frame, fromLocal, toLocal, geometryFrame, planeRequest, typeName, frameOfInput, WORLD_XY,
+    vec, frame, fromLocal, toLocal, geometryFrame, planeRequest, typeName, frameOfInput, WORLD_XY, newGuid,
     SOLID_TYPES, CLOSED_PLANAR_TYPES, CommandRegistry, EditError
 } from 'gltf-edit-core';
 
@@ -421,6 +421,30 @@ const modifyCommands = [
         }
     },
     {
+        name: 'Copy', aliases: ['CO'], toolName: 'copy', group: 'Copy', panel: 'Modify', icon: 'copy', label: 'Copy',
+        description: 'Copies objects by a vector, or from one point to another, and keeps the originals. The copies get new Guids and keep the attributes.',
+        inputSchema: schema({ objectIds: objectIds(), vector: point('Translation vector'), from: point('Point to copy from'), to: point('Point to copy to') }),
+        steps: [
+            { kind: 'selectObjects', key: 'objectIds', prompt: 'Select objects to copy' },
+            { kind: 'point', key: 'from', prompt: 'Point to copy from' },
+            { kind: 'point', key: 'to', prompt: 'Point to copy to', base: (input) => input.from, ghost: (input, current) => translation(vec.sub(current, input.from)) }
+        ],
+        execute: async (session, input) => {
+            const objects = requireObjects(session, input.objectIds, 'Copy');
+            const vector = input.vector ?? (input.from && input.to ? vec.sub(input.to, input.from) : null);
+            if (!vector) {
+                throw new EditError('Copy: give a vector, or from and to points.');
+            }
+            // The move keeps the Guids it is given, so the copies are re-keyed here and added next to the untouched
+            // originals: the document keeps both.
+            const moved = await session.service.move(objects, vector);
+            const copies = moved.map((o) => ({ ...o, Guid: newGuid() }));
+            await session.commit({ add: copies }, 'Copy');
+            session.select(copies.map((o) => o.Guid));
+            return { objectIds: copies.map((o) => o.Guid) };
+        }
+    },
+    {
         name: 'Rotate', aliases: ['RO'], toolName: 'rotate', group: 'Rotate', panel: 'Modify', icon: 'rotate', label: 'Rotate',
         description: 'Rotates objects about the work-plane normal through a center point by an angle in degrees (counter-clockwise seen from the normal side).',
         inputSchema: schema({ objectIds: objectIds(), center: point('Center of rotation'), angle: { type: 'number', description: 'Angle in degrees' }, workPlane }, ['center', 'angle']),
@@ -694,7 +718,7 @@ const queryCommands = [
 
 // The panel groups in their display order.
 export const CREATE_GROUPS = ['Point3D', 'Segment3D', 'Polyline3D', 'Triangle3D', 'Plane', 'PolygonalFace3D', 'Extrusion'];
-export const MODIFY_GROUPS = ['Move', 'Rotate', 'Boolean', 'Delete'];
+export const MODIFY_GROUPS = ['Move', 'Copy', 'Rotate', 'Boolean', 'Delete'];
 
 export const EDIT_COMMANDS = [...createCommands, ...modifyCommands, ...queryCommands];
 

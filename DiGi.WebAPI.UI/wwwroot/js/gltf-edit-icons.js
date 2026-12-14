@@ -27,6 +27,7 @@ const SHAPES = {
     box: '<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
     // Modify
     move: '<path d="M12 2v20M2 12h20M12 2 9 5M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
     rotate: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
     rotate3d: '<ellipse cx="12" cy="12" rx="9" ry="4"/><path d="M12 2v20" stroke-dasharray="2 2.5"/><path d="m19 9 2 3-3.5.5"/>',
     booleanUnion: '<path d="M4 9h7V4h9v11h-7v5H4z" fill="currentColor" fill-opacity="0.25"/>',
