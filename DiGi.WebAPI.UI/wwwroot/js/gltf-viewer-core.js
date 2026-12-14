@@ -97,6 +97,15 @@
 // - Right-click context menu: built-in default behavior with "Fit view", "Fit selection"
 //   (enabled only while objects are selected) and "Clear selection". Consuming applications may
 //   extend the `contextMenuItems` array ({ label, action(), isEnabled() }) before the first open.
+// - Edit hosts (DiGi.GLTF.WebAPI#3): loadGlb(buffer, { preserveView }) replaces the scene in place (a null
+//   buffer shows an empty scene with ground, grid and lights); getCameraState() / setCameraState(state);
+//   `overlay`, a THREE.Group outside every picking structure, with worldToScene(point) / sceneToWorld(vector),
+//   worldMatrixToScene(matrix), getPointerRay(event), worldToScreen(point), pickSurface(event);
+//   selectReferences(references) / getSelectedReferences() / getReferences(); getObjectSnapPoints(reference);
+//   createObjectGhost(references) / setGhostTransform(ghost, matrix) / removeGhost(ghost);
+//   setInteractionHandler(handler). World points are DiGi [x, y, z] arrays with the reference point applied.
+// - Command line: GltfStatusTerminal.attach(container, { commandLine: true }) (or data-command-line="true")
+//   adds a prompt row with option chips and an input box (setPrompt, onInput, setCompletions, echo, focusInput).
 // DiGi geometry is Z-up while three.js is Y-up: the loaded model is rotated -90deg
 // around X, and any DiGi vector (x, y, z) maps to three.js world (x, z, -y).
 
@@ -815,6 +824,8 @@ export function formatElapsed(startTime) {
 }
 
 export class GltfStatusTerminal {
+    static listCounter = 0;
+
     // One terminal per container: repeated attach calls return the existing instance. The boolean
     // visibility flag disables the feature entirely - data-status-terminal="false" on the
     // container (or attach(container, { enabled: false })) yields no text area and no splitter.
@@ -822,12 +833,19 @@ export class GltfStatusTerminal {
         if (!container) {
             return null;
         }
+        const commandLine = options.commandLine ?? (container.dataset.commandLine === 'true');
         if (container.gltfStatusTerminal !== undefined) {
+            if (commandLine) {
+                container.gltfStatusTerminal?.enableCommandLine();
+            }
             return container.gltfStatusTerminal;
         }
 
         const enabled = options.enabled ?? (container.dataset.statusTerminal !== 'false');
         container.gltfStatusTerminal = enabled ? new GltfStatusTerminal(container) : null;
+        if (commandLine) {
+            container.gltfStatusTerminal?.enableCommandLine();
+        }
         return container.gltfStatusTerminal;
     }
 
@@ -998,6 +1016,204 @@ export class GltfStatusTerminal {
         this.dispatchResize();
     }
 
+    // ---- Command line (DiGi.GLTF.WebAPI#3) --------------------------------------------------------
+    // A Rhino-style input row under the log, off unless the host enables it (data-command-line="true" on
+    // the container, attach(container, { commandLine: true }) or enableCommandLine()). The row shows the
+    // current prompt, its options as clickable chips and an input box with autocomplete over the names
+    // set by setCompletions, Up/Down history and Tab completion. Every input reaches the onInput callbacks
+    // as { type: 'enter', text } (text trimmed, '' for a bare Enter), { type: 'escape' } or
+    // { type: 'option', value }. The terminal interprets nothing itself.
+    enableCommandLine() {
+        if (this.commandRow) {
+            return this;
+        }
+
+        this.inputCallbacks = [];
+        this.inputHistory = [];
+        this.historyIndex = -1;
+        this.completions = [];
+
+        this.commandRow = document.createElement('div');
+        this.commandRow.className = 'gltf-command-line';
+        Object.assign(this.commandRow.style, {
+            display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 6px', minHeight: '24px',
+            padding: '2px 10px', background: 'rgba(14, 17, 23, 0.95)', borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+            color: '#e6e9ef', fontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace', fontSize: '0.75rem'
+        });
+
+        this.promptLabel = document.createElement('span');
+        this.promptLabel.className = 'gltf-command-prompt';
+        this.promptLabel.style.color = '#9fc1ff';
+        this.commandRow.appendChild(this.promptLabel);
+
+        this.optionsBox = document.createElement('span');
+        this.optionsBox.className = 'gltf-command-options';
+        Object.assign(this.optionsBox.style, { display: 'inline-flex', flexWrap: 'wrap', gap: '4px' });
+        this.commandRow.appendChild(this.optionsBox);
+
+        const listId = `gltf-command-list-${++GltfStatusTerminal.listCounter}`;
+        this.completionList = document.createElement('datalist');
+        this.completionList.id = listId;
+        this.commandRow.appendChild(this.completionList);
+
+        this.commandInput = document.createElement('input');
+        this.commandInput.type = 'text';
+        this.commandInput.className = 'gltf-command-input';
+        this.commandInput.placeholder = 'Command';
+        this.commandInput.autocomplete = 'off';
+        this.commandInput.spellcheck = false;
+        this.commandInput.setAttribute('list', listId);
+        this.commandInput.setAttribute('aria-label', 'Command line');
+        Object.assign(this.commandInput.style, {
+            flex: '1 1 120px', minWidth: '80px', background: 'transparent', border: 'none', outline: 'none',
+            color: 'inherit', font: 'inherit', padding: '2px 0'
+        });
+        this.commandInput.addEventListener('keydown', (event) => this.onCommandKeyDown(event));
+        this.commandRow.appendChild(this.commandInput);
+
+        this.wrapper.appendChild(this.commandRow);
+        this.setPrompt('Command', []);
+        this.dispatchResize();
+        return this;
+    }
+
+    get commandLineEnabled() {
+        return !!this.commandRow;
+    }
+
+    onCommandKeyDown(event) {
+        const input = this.commandInput;
+        switch (event.key) {
+            case 'Enter': {
+                const text = input.value.trim();
+                input.value = '';
+                if (text !== '' && this.inputHistory[this.inputHistory.length - 1] !== text) {
+                    this.inputHistory.push(text);
+                    if (this.inputHistory.length > STATUS_HISTORY_LIMIT) {
+                        this.inputHistory.shift();
+                    }
+                }
+                this.historyIndex = -1;
+                this.emitInput({ type: 'enter', text });
+                break;
+            }
+            case 'Escape':
+                input.value = '';
+                this.historyIndex = -1;
+                this.emitInput({ type: 'escape' });
+                break;
+            case 'ArrowUp':
+                if (this.inputHistory.length === 0) {
+                    return;
+                }
+                this.historyIndex = this.historyIndex < 0 ? this.inputHistory.length - 1 : Math.max(0, this.historyIndex - 1);
+                input.value = this.inputHistory[this.historyIndex];
+                break;
+            case 'ArrowDown':
+                if (this.historyIndex < 0) {
+                    return;
+                }
+                this.historyIndex++;
+                if (this.historyIndex >= this.inputHistory.length) {
+                    this.historyIndex = -1;
+                    input.value = '';
+                } else {
+                    input.value = this.inputHistory[this.historyIndex];
+                }
+                break;
+            case 'Tab': {
+                const text = input.value.trim().toLowerCase();
+                const match = text === '' ? null : this.completions.find((name) => name.toLowerCase().startsWith(text));
+                if (!match) {
+                    return;
+                }
+                input.value = match;
+                break;
+            }
+            default:
+                return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    emitInput(input) {
+        for (const callback of [...(this.inputCallbacks ?? [])]) {
+            callback(input);
+        }
+    }
+
+    // Registers an input callback; returns a function that removes it.
+    onInput(callback) {
+        this.enableCommandLine();
+        this.inputCallbacks.push(callback);
+        return () => {
+            this.inputCallbacks = this.inputCallbacks.filter((item) => item !== callback);
+        };
+    }
+
+    // Shows the prompt and its options. An option is a string or { label, value, title, active }; a click
+    // sends { type: 'option', value } (value defaults to the label).
+    setPrompt(text, options = []) {
+        if (!this.commandRow) {
+            return;
+        }
+
+        this.promptLabel.textContent = text ?? '';
+        this.optionsBox.replaceChildren();
+        for (const option of options ?? []) {
+            const item = typeof option === 'string' ? { label: option, value: option } : option;
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'gltf-command-option';
+            chip.textContent = item.label;
+            chip.title = item.title ?? item.label;
+            Object.assign(chip.style, {
+                padding: '0 6px', borderRadius: '3px', cursor: 'pointer', font: 'inherit', lineHeight: '18px',
+                color: item.active ? '#ffffff' : '#c8d6f0',
+                background: item.active ? 'rgba(77, 144, 254, 0.55)' : 'rgba(77, 144, 254, 0.18)',
+                border: '1px solid rgba(77, 144, 254, 0.45)'
+            });
+            chip.addEventListener('click', () => {
+                this.emitInput({ type: 'option', value: item.value ?? item.label });
+                this.commandInput.focus();
+            });
+            this.optionsBox.appendChild(chip);
+        }
+        this.dispatchResize();
+    }
+
+    // The names the input completes (command names and aliases).
+    setCompletions(names) {
+        this.completions = [...new Set(names ?? [])].sort((a, b) => a.localeCompare(b));
+        if (!this.completionList) {
+            return;
+        }
+        this.completionList.replaceChildren(...this.completions.map((name) => {
+            const option = document.createElement('option');
+            option.value = name;
+            return option;
+        }));
+    }
+
+    // Writes a command-line echo into the log (this terminal only).
+    echo(text) {
+        if (text !== undefined && text !== null && text !== '') {
+            this.appendLine({ time: new Date(), text: `> ${text}` });
+        }
+    }
+
+    // Focuses the input, optionally appending text (typing into the viewer goes to the command line).
+    focusInput(text = '') {
+        if (!this.commandInput) {
+            return;
+        }
+        if (text) {
+            this.commandInput.value += text;
+        }
+        this.commandInput.focus();
+    }
+
     // Runtime counterpart of the data-status-terminal flag: hides or shows the whole overlay.
     setVisible(visible) {
         this.hidden = !visible;
@@ -1025,7 +1241,17 @@ export class GltfViewer {
     constructor(container, sceneData, glbBuffer) {
         this.container = container;
         this.sceneData = sceneData ?? {};
+        // The host's scene data, re-applied over the embedded configuration of every load.
+        this.hostSceneData = { ...this.sceneData };
         this.glbBuffer = glbBuffer;
+        this.loadStarted = false;
+        this.loaded = false;
+        this.loadToken = 0;
+        this.bvhRequested = false;
+        this.selectionCleared = false;
+        this.pointLights = [];
+        this.referenceIds = new Map();
+        this.interactionHandler = null;
 
         // Unified selectable object model: one item per selectable object, its index is the
         // object id for batched payloads. { reference, name, properties, mesh, vertexStart, vertexCount, parts }
@@ -1110,6 +1336,9 @@ export class GltfViewer {
         this.initScene();
         this.initCameraAndControls();
         this.initContextMenu();
+        // The edit host's interaction handler sees the canvas events first, then the scope box,
+        // then picking: each may consume an event (stopImmediatePropagation) before the next.
+        this.initInteraction();
         // Scope box listeners register before the picking listeners on the same canvas so a box
         // interaction can consume the event (stopImmediatePropagation) before picking sees it.
         this.initScopeBox();
@@ -1117,7 +1346,7 @@ export class GltfViewer {
         this.initViewCube();
         this.initStatusTerminal();
         this.initSettingsPanel();
-        this.loadGlb();
+        this.loadGlb(this.glbBuffer);
         this.animate();
     }
 
@@ -1181,6 +1410,12 @@ export class GltfViewer {
     initScene() {
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x171a21);
+
+        // Edit-host overlay (previews, work planes, snap markers): outside this.root, so it is never
+        // picked, measured, culled, clipped or replaced by a load.
+        this.overlay = new THREE.Group();
+        this.overlay.name = 'Overlay';
+        this.scene.add(this.overlay);
     }
 
     initCameraAndControls() {
@@ -1240,6 +1475,9 @@ export class GltfViewer {
 
         this.renderer.domElement.addEventListener('contextmenu', (event) => {
             event.preventDefault();
+            if (this.interactionHandler?.contextMenu?.(event) === true) {
+                return;
+            }
             this.openContextMenu(event);
         });
 
@@ -1324,35 +1562,70 @@ export class GltfViewer {
         }
     }
 
-    async loadGlb() {
-        if (!this.glbBuffer) {
+    // Loads a binary glTF. The constructor loads the payload it was given (a viewer created without one
+    // stays empty until the host loads one); a host calls loadGlb(buffer, { preserveView }) to replace
+    // the scene in place - the renderer, panels, listeners and environment settings stay. preserveView
+    // keeps the camera, the lighting and the selection of the references that still exist; without it
+    // the camera frames the new scene. A null buffer shows an empty scene (ground, grid and lights) and
+    // still fires 'gltf-ready' with objectCount 0. A newer call supersedes a load still parsing. The promise
+    // resolves after the scene is in place (references indexed), or when the load was superseded or failed.
+    async loadGlb(buffer = this.glbBuffer, { preserveView = false } = {}) {
+        const initial = !this.loadStarted;
+        this.loadStarted = true;
+        if (initial && !buffer) {
             return;
         }
+
+        const token = ++this.loadToken;
+        const view = preserveView && this.loaded
+            ? { camera: this.getCameraState(), sun: { ...this.sunState }, references: this.getSelectedReferences() }
+            : null;
+        this.glbBuffer = buffer ?? null;
 
         // Optional raycast acceleration; the viewer works without it (throttled hover picking).
-        try {
-            this.bvh = await import('three-mesh-bvh');
-            THREE.BufferGeometry.prototype.computeBoundsTree = this.bvh.computeBoundsTree;
-            THREE.BufferGeometry.prototype.disposeBoundsTree = this.bvh.disposeBoundsTree;
-            THREE.Mesh.prototype.raycast = this.bvh.acceleratedRaycast;
-        } catch {
-            this.bvh = null;
+        if (buffer && !this.bvhRequested) {
+            this.bvhRequested = true;
+            try {
+                this.bvh = await import('three-mesh-bvh');
+                THREE.BufferGeometry.prototype.computeBoundsTree = this.bvh.computeBoundsTree;
+                THREE.BufferGeometry.prototype.disposeBoundsTree = this.bvh.disposeBoundsTree;
+                THREE.Mesh.prototype.raycast = this.bvh.acceleratedRaycast;
+            } catch {
+                this.bvh = null;
+            }
         }
 
-        if (this.disposed) {
+        if (this.disposed || token !== this.loadToken) {
             return;
         }
 
+        if (!buffer) {
+            this.clearModel();
+            this.root = new THREE.Group();
+            this.root.rotation.x = -Math.PI / 2;
+            this.scene.add(this.root);
+            this.root.updateMatrixWorld(true);
+            this.finishLoad(view);
+            return;
+        }
+
+        // Resolves once the scene is in place ('gltf-ready' fired), or dropped or failed ('gltf-error').
+        await new Promise((resolve) => this.parseGlb(buffer, token, view, resolve));
+    }
+
+    parseGlb(buffer, token, view, resolve) {
         try {
             new GLTFLoader().parse(
-                this.glbBuffer,
+                buffer,
                 '',
                 (gltf) => {
-                    // Disposed while the payload was parsing: drop the parsed scene.
-                    if (this.disposed) {
+                    // Disposed, or superseded by a newer load, while the payload was parsing: drop it.
+                    if (this.disposed || token !== this.loadToken) {
                         disposeObject3D(gltf.scene);
+                        resolve();
                         return;
                     }
+                    this.clearModel();
                     this.root = gltf.scene;
                     // DiGi geometry is Z-up; rotate to the three.js Y-up convention.
                     this.root.rotation.x = -Math.PI / 2;
@@ -1364,7 +1637,7 @@ export class GltfViewer {
                     // page take precedence over the embedded configuration.
                     const configuration = gltf.scene?.userData?.sceneConfiguration;
                     if (configuration) {
-                        this.sceneData = { ...configuration, ...this.sceneData };
+                        this.sceneData = { ...configuration, ...this.hostSceneData };
                         const fov = this.sceneData.Camera?.FieldOfView;
                         if (fov) {
                             this.camera.fov = fov;
@@ -1372,38 +1645,16 @@ export class GltfViewer {
                         }
                     }
 
-                    this.prepareMeshes(gltf);
-                    this.computeBounds();
-
-                    // The scope box was enabled before the payload arrived: the default box needs the
-                    // scene bounds, so the activation completes here.
-                    if (this.scopeBoxPending) {
-                        this.scopeBoxPending = false;
-                        this.setScopeBoxEnabled(true);
+                    try {
+                        this.prepareMeshes(gltf);
+                        this.finishLoad(view);
+                    } finally {
+                        resolve();
                     }
-
-                    this.addGroundAndGrid();
-                    this.setupLights();
-                    this.applyFog();
-                    this.frameScene();
-
-                    this.container.dispatchEvent(new CustomEvent('gltf-ready', {
-                        detail: {
-                            objectCount: this.objects.filter((o) => !o.isTerrain).length,
-                            referencePoint: this.sceneData.ReferencePoint ?? null,
-                            name: this.sceneData.Name ?? null
-                        }
-                    }));
-
-                    // Deferred heavy work: edge overlays and raycast acceleration structures are built
-                    // after the first frame is presented so the UI never freezes on load.
-                    this.deferredTimer = setTimeout(() => {
-                        this.deferredTimer = null;
-                        this.buildDeferredStructures();
-                    }, 0);
                 },
                 (error) => {
-                    if (this.disposed) {
+                    resolve();
+                    if (this.disposed || token !== this.loadToken) {
                         return;
                     }
                     console.error('Error parsing glTF payload:', error);
@@ -1415,6 +1666,7 @@ export class GltfViewer {
                 }
             );
         } catch (error) {
+            resolve();
             console.error('Exception parsing glTF payload:', error);
             this.container.dispatchEvent(new CustomEvent('gltf-error', {
                 detail: {
@@ -1422,6 +1674,120 @@ export class GltfViewer {
                 }
             }));
         }
+    }
+
+    // The common tail of every load: bounds, ground, lights, fog, camera, the per-load material patches
+    // (unlit colours, scope box clipping), the restored selection, 'gltf-ready' and the deferred pass.
+    finishLoad(view) {
+        this.indexReferences();
+        this.computeBounds();
+
+        // The scope box was enabled before the payload arrived: the default box needs the
+        // scene bounds, so the activation completes here.
+        if (this.scopeBoxPending) {
+            this.scopeBoxPending = false;
+            this.setScopeBoxEnabled(true);
+        }
+
+        this.addGroundAndGrid();
+        this.setupLights();
+        if (view) {
+            this.sunState = { ...view.sun };
+            this.applySunState();
+        }
+        this.applyFog();
+        if (!view || !this.setCameraState(view.camera)) {
+            this.frameScene();
+        }
+
+        if (this.unlitColors.value === 1) {
+            this.installUnlitColorsOnModel();
+        }
+        if (this.environmentState.scopeBoxEnabled) {
+            this.applyScopeBoxClipping();
+        }
+
+        if (view && view.references.length > 0) {
+            this.selectReferences(view.references);
+        } else if (this.selectionCleared) {
+            this.select([]);
+        }
+        this.selectionCleared = false;
+        this.loaded = true;
+
+        this.container.dispatchEvent(new CustomEvent('gltf-ready', {
+            detail: {
+                objectCount: this.objects.filter((o) => !o.isTerrain).length,
+                referencePoint: this.sceneData.ReferencePoint ?? null,
+                name: this.sceneData.Name ?? null
+            }
+        }));
+
+        // Deferred heavy work: edge overlays and raycast acceleration structures are built
+        // after the first frame is presented so the UI never freezes on load.
+        this.deferredTimer = setTimeout(() => {
+            this.deferredTimer = null;
+            this.buildDeferredStructures();
+        }, 0);
+    }
+
+    // Removes the loaded model, its ground and lights and every per-model structure before the next load.
+    // The overlay, the context groups, the scope box state and the environment settings stay.
+    clearModel() {
+        clearTimeout(this.deferredTimer);
+        clearTimeout(this.cullRebuildTimer);
+        this.deferredTimer = null;
+        this.cullRebuildTimer = null;
+
+        for (const object of [this.root, this.groundGroup]) {
+            if (object) {
+                this.scene.remove(object);
+                disposeObject3D(object);
+            }
+        }
+        for (const light of [this.ambientLight, this.sunLight, ...this.pointLights]) {
+            if (light) {
+                this.scene.remove(light);
+                light.dispose?.();
+            }
+        }
+        if (this.sunLight) {
+            this.scene.remove(this.sunLight.target);
+        }
+
+        this.selectionCleared = this.selectedIds.size > 0;
+        this.root = null;
+        this.groundGroup = null;
+        this.ambientLight = null;
+        this.sunLight = null;
+        this.pointLights = [];
+        this.objects = [];
+        this.batched = false;
+        this.batchMeshes = [];
+        this.batches = [];
+        this.lineBatches = [];
+        this.pointBatches = [];
+        this.pickTargets = [];
+        this.batchByObject.clear();
+        this.originalColors.clear();
+        this.originalIndices.clear();
+        this.meshObjects.clear();
+        this.meshObjectIds.clear();
+        this.appearanceSnapshots.clear();
+        this.edgeOverlays = [];
+        this.selectedIds = new Set();
+        this.hiddenIds = new Set();
+        this.referenceIds = new Map();
+        this.hoveredId = null;
+        this.hasTerrain = false;
+        this.cullingReady = false;
+        this.unlitColorsInstalled = false;
+        this.marqueePreviewIds = new Set();
+        this.marqueeBounds = null;
+        this.hoverLabel.style.display = 'none';
+        this.center.set(0, 0, 0);
+        this.radius = 10;
+        this.sceneData = { ...this.hostSceneData };
     }
 
     prepareMeshes(gltf) {
@@ -2347,6 +2713,7 @@ export class GltfViewer {
                     pointLight.position.copy(toThree(light.Position));
                 }
                 this.scene.add(pointLight);
+                this.pointLights.push(pointLight);
             }
         }
 
@@ -2706,18 +3073,7 @@ export class GltfViewer {
             return;
         }
 
-        if (!this.unlitColorsInstalled) {
-            this.root.traverse((node) => {
-                // Fat lines (a Mesh subclass) and points are unlit already.
-                if (!node.isMesh || node.isLineSegments2) {
-                    return;
-                }
-                for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
-                    installUnlitColors(material, this.unlitColors);
-                }
-            });
-            this.unlitColorsInstalled = true;
-        }
+        this.installUnlitColorsOnModel();
 
         this.unlitColors.value = value;
         if (value === 1) {
@@ -2737,6 +3093,23 @@ export class GltfViewer {
 
     getUnlitColors() {
         return this.unlitColors.value === 1;
+    }
+
+    // Patches the model materials with the shared unlit-colour uniform once per loaded model.
+    installUnlitColorsOnModel() {
+        if (this.unlitColorsInstalled || !this.root) {
+            return;
+        }
+        this.root.traverse((node) => {
+            // Fat lines (a Mesh subclass) and points are unlit already.
+            if (!node.isMesh || node.isLineSegments2) {
+                return;
+            }
+            for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+                installUnlitColors(material, this.unlitColors);
+            }
+        });
+        this.unlitColorsInstalled = true;
     }
 
     initPicking() {
@@ -4519,11 +4892,390 @@ export class GltfViewer {
     // overlays and the Settings controls this instance created (a host '#gltf-settings' element is
     // emptied, a floating panel removed), and frees geometries, materials, textures, shadow maps and
     // both WebGL contexts. The status terminal is kept: the host owns it. Idempotent.
+    // ------------------------------------------------------------------------------------------
+    // Edit-host API (DiGi.GLTF.WebAPI#3): world/scene conversion, camera state, the overlay group,
+    // surface picking, selection by reference, snap points, ghosts and the interaction handler.
+    // World points and directions are DiGi [x, y, z] arrays (Z up, reference point applied, double
+    // precision); scene vectors are three.js world space (Y up, relative to the reference point).
+    // ------------------------------------------------------------------------------------------
+
+    // The reference point of the loaded scene as [x, y, z]; the scene geometry is relative to it.
+    referencePoint() {
+        const point = this.sceneData.ReferencePoint;
+        return [point?.X ?? 0, point?.Y ?? 0, point?.Z ?? 0];
+    }
+
+    worldToScene(point) {
+        const [rx, ry, rz] = this.referencePoint();
+        return new THREE.Vector3(point[0] - rx, point[2] - rz, -(point[1] - ry));
+    }
+
+    sceneToWorld(vector) {
+        const [rx, ry, rz] = this.referencePoint();
+        return [vector.x + rx, -vector.z + ry, vector.y + rz];
+    }
+
+    directionToScene(direction) {
+        return new THREE.Vector3(direction[0], direction[2], -direction[1]);
+    }
+
+    directionToWorld(vector) {
+        return [vector.x, -vector.z, vector.y];
+    }
+
+    // The matrix mapping world points to scene points (translation by the reference point, then Z up -> Y up).
+    worldToSceneMatrix() {
+        const [rx, ry, rz] = this.referencePoint();
+        return new THREE.Matrix4().set(
+            1, 0, 0, -rx,
+            0, 0, 1, -rz,
+            0, -1, 0, ry,
+            0, 0, 0, 1);
+    }
+
+    // A transformation given in world coordinates (THREE.Matrix4) expressed in scene coordinates.
+    worldMatrixToScene(matrix) {
+        const toScene = this.worldToSceneMatrix();
+        return toScene.clone().multiply(matrix).multiply(toScene.invert());
+    }
+
+    // Camera position and target in world coordinates, so the state survives a reload whose scene
+    // has another reference point.
+    getCameraState() {
+        return {
+            position: this.sceneToWorld(this.camera.position),
+            target: this.sceneToWorld(this.controls.target),
+            fieldOfView: this.camera.fov
+        };
+    }
+
+    setCameraState(state) {
+        if (!Array.isArray(state?.position) || !Array.isArray(state?.target)) {
+            return false;
+        }
+
+        const position = this.worldToScene(state.position);
+        const target = this.worldToScene(state.target);
+        if (Number.isFinite(state.fieldOfView) && state.fieldOfView > 0) {
+            this.camera.fov = state.fieldOfView;
+        }
+
+        const distance = Math.max(0.01, position.distanceTo(target));
+        this.camera.position.copy(position);
+        this.camera.near = Math.max(0.01, distance / 1000);
+        this.camera.far = Math.max(distance, this.radius) * 100;
+        this.camera.updateProjectionMatrix();
+        this.controls.target.copy(target);
+        this.controls.update();
+        return true;
+    }
+
+    // The pick ray under the pointer in world coordinates: { origin, direction } (direction unit length).
+    getPointerRay(event) {
+        this.updatePointer(event);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        return {
+            origin: this.sceneToWorld(this.raycaster.ray.origin),
+            direction: this.directionToWorld(this.raycaster.ray.direction)
+        };
+    }
+
+    // Container pixel position of a world point, or null when it lies behind the camera.
+    worldToScreen(point) {
+        const scenePoint = this.worldToScene(point);
+        if (scenePoint.clone().applyMatrix4(this.camera.matrixWorldInverse).z > -this.camera.near) {
+            return null;
+        }
+        const projected = scenePoint.project(this.camera);
+        return {
+            x: (projected.x + 1) / 2 * this.container.clientWidth,
+            y: (1 - projected.y) / 2 * this.container.clientHeight
+        };
+    }
+
+    // The nearest object hit under the pointer: { reference, point, normal, kind } in world coordinates,
+    // or null. normal is the unit normal of the hit triangle turned towards the viewer (null for line and
+    // point hits); kind is 'mesh', 'lines' or 'points'. Hidden objects, terrain and geometry clipped by an
+    // active scope box are skipped.
+    pickSurface(event) {
+        if (!this.root) {
+            return null;
+        }
+
+        this.updatePointer(event);
+        const scopeBoxActive = this.environmentState.scopeBoxEnabled && this.scopeBoxState !== null;
+        this.raycaster.firstHitOnly = false;
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+
+        const pickables = this.batched ? this.pickTargets : this.objects.map((o) => o.mesh).filter((mesh) => !!mesh);
+        for (const intersection of this.raycaster.intersectObjects(pickables, false)) {
+            if (scopeBoxActive && !this.scopeBoxContains(intersection.point)) {
+                continue;
+            }
+
+            const id = this.batched ? this.objectIdAt(intersection) : this.meshObjects.get(intersection.object);
+            if (id === null || id === undefined || this.hiddenIds.has(id) || this.objects[id]?.isTerrain) {
+                continue;
+            }
+
+            const batch = this.batchByObject.get(intersection.object);
+            const kind = batch?.kind ?? 'mesh';
+            let normal = null;
+            if (kind === 'mesh' && intersection.face) {
+                const sceneNormal = intersection.face.normal.clone().transformDirection(intersection.object.matrixWorld);
+                if (sceneNormal.dot(this.raycaster.ray.direction) > 0) {
+                    sceneNormal.negate();
+                }
+                normal = this.directionToWorld(sceneNormal);
+            }
+
+            return { reference: this.objects[id].reference, point: this.sceneToWorld(intersection.point), normal, kind };
+        }
+
+        return null;
+    }
+
+    // Reference -> object id of the loaded scene (first object of a reference; terrain excluded).
+    indexReferences() {
+        this.referenceIds = new Map();
+        this.objects.forEach((object, id) => {
+            if (object.reference && !object.isTerrain && !this.referenceIds.has(object.reference)) {
+                this.referenceIds.set(object.reference, id);
+            }
+        });
+    }
+
+    // Selects the objects of the given references (unknown ones are ignored) and returns how many were found.
+    selectReferences(references) {
+        const ids = [];
+        for (const reference of references ?? []) {
+            const id = this.referenceIds.get(String(reference));
+            if (id !== undefined) {
+                ids.push(id);
+            }
+        }
+        this.select(ids);
+        return ids.length;
+    }
+
+    getSelectedReferences() {
+        return [...this.selectedIds].map((id) => this.objects[id]?.reference ?? '').filter((reference) => reference !== '');
+    }
+
+    getReferences() {
+        return [...this.referenceIds.keys()];
+    }
+
+    // The snap candidates of one object in world coordinates: { ends, midpoints, vertices }. ends and
+    // midpoints come from its line segments (curve ends and middles); vertices are the distinct vertices of
+    // its surfaces and points (mesh triangle edges are not edges of the object, so they give no midpoints).
+    // null for an unknown reference.
+    getObjectSnapPoints(reference) {
+        const id = this.referenceIds.get(String(reference));
+        if (id === undefined) {
+            return null;
+        }
+
+        const result = { ends: [], midpoints: [], vertices: [] };
+        const seen = new Set();
+        const vertex = new THREE.Vector3();
+        const other = new THREE.Vector3();
+        // Each list keeps distinct points only (a polyline vertex is the end of two segments).
+        const add = (name, vector) => {
+            const point = this.sceneToWorld(vector);
+            const key = `${name}:${point.map((value) => value.toFixed(6)).join(';')}`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                result[name].push(point);
+            }
+        };
+
+        const object = this.objects[id];
+        const parts = this.batched && object.parts?.length > 0
+            ? object.parts
+            : (object.mesh ? [{ kind: 'mesh', batch: { object: object.mesh, positionAttribute: object.mesh.geometry?.getAttribute('position') }, vertexStart: object.vertexStart, vertexCount: object.vertexCount }] : []);
+        for (const part of parts) {
+            const batch = part.batch;
+            const position = batch.positionAttribute;
+            if (!position) {
+                continue;
+            }
+            batch.object.updateWorldMatrix(true, false);
+            const matrix = batch.object.matrixWorld;
+            if (part.kind === 'lines') {
+                for (let segment = part.segmentStart; segment < part.segmentStart + part.segmentCount; segment++) {
+                    vertex.fromBufferAttribute(position, batch.segmentVertices[segment * 2]).applyMatrix4(matrix);
+                    other.fromBufferAttribute(position, batch.segmentVertices[segment * 2 + 1]).applyMatrix4(matrix);
+                    add('ends', vertex);
+                    add('ends', other);
+                    add('midpoints', vertex.clone().add(other).multiplyScalar(0.5));
+                }
+                continue;
+            }
+            const end = Math.min(position.count, part.vertexStart + part.vertexCount);
+            for (let i = part.vertexStart; i < end; i++) {
+                add('vertices', vertex.fromBufferAttribute(position, i).applyMatrix4(matrix));
+            }
+        }
+
+        return result;
+    }
+
+    // A translucent copy of the drawn objects (surfaces, lines and points) added to the overlay, for Move and
+    // Rotate previews. Its matrix is set by setGhostTransform; remove it with removeGhost.
+    createObjectGhost(references, { color = 0x9fc1ff, opacity = 0.35 } = {}) {
+        const ghost = new THREE.Group();
+        ghost.matrixAutoUpdate = false;
+        const triangles = [];
+        const segments = [];
+        const points = [];
+        const vertex = new THREE.Vector3();
+        const push = (target, attribute, index, matrix) => {
+            vertex.fromBufferAttribute(attribute, index).applyMatrix4(matrix);
+            target.push(vertex.x, vertex.y, vertex.z);
+        };
+
+        for (const reference of references ?? []) {
+            const id = this.referenceIds.get(String(reference));
+            const object = id === undefined ? null : this.objects[id];
+            if (!object) {
+                continue;
+            }
+
+            const parts = this.batched && object.parts?.length > 0
+                ? object.parts
+                : (object.mesh ? [{ kind: 'mesh', batch: { object: object.mesh }, vertexStart: object.vertexStart, vertexCount: object.vertexCount }] : []);
+            for (const part of parts) {
+                const target = part.batch.object;
+                target.updateWorldMatrix(true, false);
+                const matrix = target.matrixWorld;
+                const start = part.vertexStart;
+                const end = start + part.vertexCount;
+                if (part.kind === 'mesh') {
+                    const geometry = target.geometry;
+                    const position = geometry.getAttribute('position');
+                    const index = this.originalIndices.get(target) ?? geometry.index?.array ?? null;
+                    if (index) {
+                        for (let i = 0; i + 2 < index.length; i += 3) {
+                            if (index[i] >= start && index[i] < end) {
+                                push(triangles, position, index[i], matrix);
+                                push(triangles, position, index[i + 1], matrix);
+                                push(triangles, position, index[i + 2], matrix);
+                            }
+                        }
+                    } else {
+                        for (let i = start; i + 2 < end; i += 3) {
+                            push(triangles, position, i, matrix);
+                            push(triangles, position, i + 1, matrix);
+                            push(triangles, position, i + 2, matrix);
+                        }
+                    }
+                } else if (part.kind === 'lines') {
+                    const batch = part.batch;
+                    for (let segment = part.segmentStart; segment < part.segmentStart + part.segmentCount; segment++) {
+                        push(segments, batch.positionAttribute, batch.segmentVertices[segment * 2], matrix);
+                        push(segments, batch.positionAttribute, batch.segmentVertices[segment * 2 + 1], matrix);
+                    }
+                } else if (part.kind === 'points') {
+                    for (let i = start; i < end; i++) {
+                        push(points, part.batch.positionAttribute, i, matrix);
+                    }
+                }
+            }
+        }
+
+        const geometryOf = (values) => {
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(values, 3));
+            return geometry;
+        };
+        if (triangles.length > 0) {
+            ghost.add(new THREE.Mesh(geometryOf(triangles), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, fog: false })));
+        }
+        if (segments.length > 0) {
+            ghost.add(new THREE.LineSegments(geometryOf(segments), new THREE.LineBasicMaterial({ color, fog: false })));
+        }
+        if (points.length > 0) {
+            ghost.add(new THREE.Points(geometryOf(points), new THREE.PointsMaterial({ color, size: POINT_SIZE_DEFAULT, sizeAttenuation: false, fog: false })));
+        }
+        for (const child of ghost.children) {
+            child.renderOrder = 10;
+            child.frustumCulled = false;
+        }
+
+        this.overlay.add(ghost);
+        return ghost;
+    }
+
+    // Places a ghost by a transformation in world coordinates (THREE.Matrix4); null resets it.
+    setGhostTransform(ghost, matrix) {
+        if (!ghost) {
+            return;
+        }
+        ghost.matrix.copy(matrix ? this.worldMatrixToScene(matrix) : new THREE.Matrix4());
+        ghost.matrixWorldNeedsUpdate = true;
+    }
+
+    removeGhost(ghost) {
+        if (!ghost) {
+            return;
+        }
+        this.overlay.remove(ghost);
+        disposeObject3D(ghost);
+    }
+
+    // Lets an edit host receive the input first. handler: { pointerDown(event), pointerMove(event),
+    // pointerUp(event), keyDown(event), contextMenu(event) }, each optional; returning true consumes the
+    // event (the viewer's selection, marquee, scope box, context menu or key handling then never see it).
+    // Pointer down/up are forwarded for the left and right buttons only, so navigation (middle button,
+    // wheel) always stays with the viewer; keys are forwarded unless an editable element has the focus.
+    // null removes the handler.
+    setInteractionHandler(handler) {
+        this.interactionHandler = handler ?? null;
+    }
+
+    initInteraction() {
+        const dom = this.renderer.domElement;
+        const forward = (name) => (event) => {
+            const handler = this.interactionHandler;
+            if (!handler || typeof handler[name] !== 'function') {
+                return;
+            }
+            if (name !== 'pointerMove' && event.button !== 0 && event.button !== 2) {
+                return;
+            }
+            if (handler[name](event) === true) {
+                event.stopImmediatePropagation();
+            }
+        };
+        dom.addEventListener('pointerdown', forward('pointerDown'));
+        dom.addEventListener('pointermove', forward('pointerMove'));
+        dom.addEventListener('pointerup', forward('pointerUp'));
+
+        this.onInteractionKeyDown = (event) => {
+            const handler = this.interactionHandler;
+            if (!handler || typeof handler.keyDown !== 'function') {
+                return;
+            }
+            const target = event.target;
+            if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName ?? ''))) {
+                return;
+            }
+            if (handler.keyDown(event) === true) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        };
+        window.addEventListener('keydown', this.onInteractionKeyDown);
+    }
+
     dispose() {
         if (this.disposed) {
             return;
         }
         this.disposed = true;
+        this.loadToken++;
+        this.interactionHandler = null;
 
         this.renderer.setAnimationLoop(null);
         this.resizeObserver?.disconnect();
@@ -4535,6 +5287,7 @@ export class GltfViewer {
         window.removeEventListener('keydown', this.onShiftKeyDown);
         window.removeEventListener('keyup', this.onShiftKeyUp);
         window.removeEventListener('keydown', this.onEscapeKeyDown);
+        window.removeEventListener('keydown', this.onInteractionKeyDown);
         document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
         this.container.removeEventListener('gltf-terminalresize', this.onTerminalResize);
         this.controls.dispose();
@@ -4574,6 +5327,8 @@ export class GltfViewer {
         this.selectedIds = new Set();
         this.hiddenIds = new Set();
         this.hoveredId = null;
+        this.referenceIds = new Map();
+        this.pointLights = [];
         this.root = null;
         this.glbBuffer = null;
     }

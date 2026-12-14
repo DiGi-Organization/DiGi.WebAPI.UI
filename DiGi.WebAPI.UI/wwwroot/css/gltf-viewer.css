@@ -475,3 +475,146 @@
         margin: -11px -11px -11px 0;
     }
 }
+
+/* ---- Edit mode (DiGi.GLTF.WebAPI#3): Create and Modify panels, flyouts, snap marker -------------------
+   gltf-edit-panels.js renders the cards' content; gltf-edit-core.js adds the marker to the viewer container. */
+.gltf-edit-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.gltf-edit-group {
+    position: relative;
+}
+
+.gltf-edit-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid var(--border-color-light);
+    border-radius: 6px;
+    background: var(--bg-card);
+    color: var(--text-dark);
+    cursor: pointer;
+}
+
+    .gltf-edit-button:hover,
+    .gltf-edit-flyout-item:hover {
+        border-color: var(--primary-color);
+        color: var(--primary-color);
+    }
+
+    .gltf-edit-button:focus-visible,
+    .gltf-edit-flyout-item:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 1px;
+    }
+
+/* A group with several commands: a small corner marker, like a Rhino toolbar flyout. */
+.gltf-edit-button-flyout::after {
+    content: '';
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    border-left: 5px solid transparent;
+    border-bottom: 5px solid currentColor;
+    opacity: 0.6;
+}
+
+.gltf-edit-button-active,
+.gltf-edit-button[aria-expanded="true"] {
+    background: var(--primary-light);
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+/* Positioned by gltf-edit-panels.js in viewport coordinates, so a scrolling panel does not clip it. */
+.gltf-edit-flyout {
+    position: fixed;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    min-width: 200px;
+    padding: 4px;
+    border: 1px solid var(--border-color-card);
+    border-radius: 6px;
+    background: var(--bg-card);
+    box-shadow: var(--shadow-default);
+}
+
+    .gltf-edit-flyout[hidden] {
+        display: none;
+    }
+
+.gltf-edit-flyout-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-dark);
+    font: inherit;
+    font-size: 0.85rem;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.gltf-edit-flyout-item-active {
+    background: var(--primary-light);
+    color: var(--primary-color);
+}
+
+/* The tracked point: a ring at the pointer, filled when it sits on an object snap, with the snap name. */
+.gltf-edit-marker {
+    position: absolute;
+    z-index: 8;
+    width: 10px;
+    height: 10px;
+    margin: -6px 0 0 -6px;
+    border: 2px solid #ffc857;
+    border-radius: 50%;
+    pointer-events: none;
+}
+
+    .gltf-edit-marker[hidden] {
+        display: none;
+    }
+
+    .gltf-edit-marker.gltf-edit-marker-snap {
+        background: #ffc857;
+    }
+
+    .gltf-edit-marker span {
+        position: absolute;
+        left: 12px;
+        top: -16px;
+        padding: 0 4px;
+        border-radius: 3px;
+        background: rgba(20, 24, 32, 0.85);
+        color: #ffc857;
+        font-size: 0.7rem;
+        white-space: nowrap;
+    }
+
+        .gltf-edit-marker span:empty {
+            display: none;
+        }
+
+@media (max-width: 768px) {
+    .gltf-edit-button {
+        width: 40px;
+        height: 40px;
+    }
+
+    .gltf-edit-flyout {
+        min-width: 180px;
+    }
+}
