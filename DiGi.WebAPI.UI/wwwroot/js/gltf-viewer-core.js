@@ -101,11 +101,13 @@
 //   buffer shows an empty scene with ground, grid and lights); getCameraState() / setCameraState(state);
 //   `overlay`, a THREE.Group outside every picking structure, with worldToScene(point) / sceneToWorld(vector),
 //   worldMatrixToScene(matrix), getPointerRay(event), worldToScreen(point), pickSurface(event);
-//   selectReferences(references) / getSelectedReferences() / getReferences(); getObjectSnapPoints(reference);
+//   selectReferences(references) / getSelectedReferences() / getReferences() / getVisibleReferences();
+//   getObjectSnapPoints(reference);
 //   createObjectGhost(references) / setGhostTransform(ghost, matrix) / removeGhost(ghost);
 //   setInteractionHandler(handler). World points are DiGi [x, y, z] arrays with the reference point applied.
 // - Command line: GltfStatusTerminal.attach(container, { commandLine: true }) (or data-command-line="true")
-//   adds a prompt row with option chips and an input box (setPrompt, onInput, setCompletions, echo, focusInput).
+//   adds a prompt row with option chips and an input box (setPrompt, onInput, setCompletions, echo, focusInput;
+//   setCommandLineVisible hides it again, e.g. outside an edit mode).
 // DiGi geometry is Z-up while three.js is Y-up: the loaded model is rotated -90deg
 // around X, and any DiGi vector (x, y, z) maps to three.js world (x, z, -y).
 
@@ -1077,8 +1079,18 @@ export class GltfStatusTerminal {
         return this;
     }
 
+    // True while the command row exists and is shown.
     get commandLineEnabled() {
-        return !!this.commandRow;
+        return !!this.commandRow && this.commandRow.style.display !== 'none';
+    }
+
+    // Shows or hides the command row (a host switching between an edit and a view mode); the log stays.
+    setCommandLineVisible(visible) {
+        if (!this.commandRow) {
+            return;
+        }
+        this.commandRow.style.display = visible ? 'flex' : 'none';
+        this.dispatchResize();
     }
 
     onCommandKeyDown(event) {
@@ -5064,6 +5076,11 @@ export class GltfViewer {
 
     getReferences() {
         return [...this.referenceIds.keys()];
+    }
+
+    // The references of the drawn objects not hidden by the view range (or the terrain toggle).
+    getVisibleReferences() {
+        return [...this.referenceIds].filter(([, id]) => !this.hiddenIds.has(id)).map(([reference]) => reference);
     }
 
     // The snap candidates of one object in world coordinates: { ends, midpoints, vertices }. ends and

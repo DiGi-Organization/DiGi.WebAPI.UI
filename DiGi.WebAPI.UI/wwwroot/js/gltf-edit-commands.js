@@ -547,13 +547,18 @@ function frameOutput(f) {
 const queryCommands = [
     {
         name: 'ListObjects', toolName: 'list_objects', group: 'Query', panel: null, icon: 'list', label: 'List objects',
-        description: 'Lists the objects of the document: id (Guid), geometry type, name, layer and whether it is selected.',
-        inputSchema: schema({ type: { type: 'string', description: 'Only this geometry type (e.g. PolygonalFaceExtrusion)' }, selectedOnly: { type: 'boolean', description: 'Only the selected objects' } }),
+        description: 'Lists the objects of the document: id (Guid), geometry type, name, layer, whether it is selected and whether it is visible (drawn and not hidden by the view range).',
+        inputSchema: schema({
+            type: { type: 'string', description: 'Only this geometry type (e.g. PolygonalFaceExtrusion)' },
+            selectedOnly: { type: 'boolean', description: 'Only the selected objects' },
+            visibleOnly: { type: 'boolean', description: 'Only the visible objects' }
+        }),
         execute: (session, input) => {
             const selection = new Set(session.getSelection());
+            const visible = new Set(session.viewer?.getVisibleReferences() ?? []);
             const objects = session.document.objects
-                .map((o) => ({ id: o.Guid, type: typeName(o.Geometry), name: o.Name ?? null, layer: o.Layer ?? null, selected: selection.has(o.Guid) }))
-                .filter((o) => (!input.type || o.type === input.type) && (!input.selectedOnly || o.selected));
+                .map((o) => ({ id: o.Guid, type: typeName(o.Geometry), name: o.Name ?? null, layer: o.Layer ?? null, selected: selection.has(o.Guid), visible: visible.has(o.Guid) }))
+                .filter((o) => (!input.type || o.type === input.type) && (!input.selectedOnly || o.selected) && (!input.visibleOnly || o.visible));
             const counts = {};
             objects.forEach((o) => { counts[o.type] = (counts[o.type] ?? 0) + 1; });
             session.terminal?.echo(`${objects.length} object(s): ${Object.entries(counts).map(([type, count]) => `${count} ${type}`).join(', ') || 'none'}`);

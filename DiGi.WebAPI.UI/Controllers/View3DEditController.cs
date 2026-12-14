@@ -106,7 +106,15 @@ namespace DiGi.WebAPI.UI.Controllers
 
                 if (view3D is null)
                 {
-                    return UnprocessableEntity(reason ?? "The files hold no editable geometry.");
+                    // The reason is Nothing drawable or the full type name of the first object that is not geometry.
+                    if (reason is null || reason == GLTF.Constants.Reason.NothingDrawable)
+                    {
+                        return UnprocessableEntity("The files hold no drawable geometry.");
+                    }
+
+                    string typeName = reason.Split(',')[0];
+                    typeName = typeName.Substring(typeName.LastIndexOf('.') + 1);
+                    return UnprocessableEntity($"{typeName} is not geometry: only DiGi.Geometry objects can be edited.");
                 }
 
                 return Content(Core.Convert.ToSystem_String(view3D) ?? "{}", "application/json");

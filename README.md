@@ -1,7 +1,28 @@
 # DiGi.WebAPI.UI
 
-**DiGi.WebAPI.UI** is the ASP.NET Core web site behind `digi.digiproject.uk`: a 3D view of DiGi geometry and visual
-objects loaded from JSON files.
+**DiGi.WebAPI.UI** is the ASP.NET Core web site behind `digi.digiproject.uk`: a 3D view and editor of DiGi geometry,
+and a viewer of the visual objects loaded from DiGi JSON files.
+
+## 3D View (`/View3D`)
+
+- **Edit mode** (the page start and Clear): an empty `View3D` document (DiGi.GLTF). It has Create and Modify panels and
+  a Rhino-like command line in the status terminal (typing in the view goes there; Enter, Esc, right-click, Ctrl+Z /
+  Ctrl+Y, Delete, F8 Ortho; typed `x,y[,z]`, `w x,y,z`, `@dx,dy`, `d<a`). Work planes and a movable document coordinate
+  system are drawn as red/green/blue axes, the work plane with a grid. Loaded files that hold only DiGi.Geometry
+  geometry (or a `View3D` export) join the document. A `View3D` file opened into an empty document also restores its
+  camera, lighting, settings and planes. **Export ▾** downloads the document as View3D (settings and attributes) or as
+  geometry only, for everything or for the selection.
+- **View mode:** files holding anything else are drawn by `view3d/glb` as before, with the reason in the status line.
+  Create, Modify and the command line stay hidden until Clear.
+- **Endpoints:**
+  - `View3DController`: `view3d`, `view3d/glb`.
+  - `View3DEditController`: `view3d/edit/document`, `glb`, `create`, `move`, `rotate`, `boolean?operation=`.
+  - All share the upload limit and the conversion gate.
+- **Front end:** `wwwroot/js/view3d.js` holds the page logic. The viewer and the edit framework
+  (`gltf-viewer-*.js`, `gltf-edit-*.js`, `gltf-viewer.css`) are build-time copies from DiGi.GLTF.WebAPI; edit them
+  there only.
+- **Agent tools:** the edit session is `window.digiEdit`. `listTools()` returns every tool in the Anthropic tool format;
+  `runTool(name, input)` runs one without the UI. Example: `runTool('move', { vector: [0, 0, 1] })` moves the selection.
 
 ---
 

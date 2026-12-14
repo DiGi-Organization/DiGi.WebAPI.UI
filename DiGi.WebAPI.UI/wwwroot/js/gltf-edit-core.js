@@ -313,8 +313,11 @@ export class EditError extends Error {
 // The server adapter. urls: { documentUrl, glbUrl, createUrl, moveUrl, rotateUrl, booleanUrl }, typically read
 // from data-edit-*-url attributes of the viewer container (EditService.fromDataset).
 export class EditService {
+    // urls: { documentUrl, glbUrl, createUrl, moveUrl, rotateUrl, booleanUrl, summaryHeader? } - summaryHeader names
+    // the response header carrying the conversion summary of glb.
     constructor(urls = {}) {
         this.urls = { ...urls };
+        this.summaryHeader = urls.summaryHeader ?? 'DiGi-View3D-Summary';
     }
 
     static fromDataset(element) {
@@ -325,7 +328,8 @@ export class EditService {
             createUrl: data.editCreateUrl,
             moveUrl: data.editMoveUrl,
             rotateUrl: data.editRotateUrl,
-            booleanUrl: data.editBooleanUrl
+            booleanUrl: data.editBooleanUrl,
+            summaryHeader: data.summaryHeader
         });
     }
 
@@ -379,10 +383,17 @@ export class EditService {
         return (await this.request(`Reading ${files?.length ?? 0} file(s)`, this.urls.documentUrl, { method: 'POST', body: formData })).result;
     }
 
-    // View3D JSON -> { buffer (ArrayBuffer or null when nothing is drawable), summary }.
+    // View3D JSON -> { buffer (ArrayBuffer or null when nothing is drawable), summary (the parsed conversion
+    // summary header, or null) }.
     async glb(view3D, quiet = false) {
         const { result, response } = await this.request('Drawing', this.urls.glbUrl, this.json(view3D), 'binary', quiet);
-        return { buffer: result && result.byteLength > 0 ? result : null, summary: response.headers.get('DiGi-View3D-Summary') };
+        let summary = null;
+        try {
+            summary = JSON.parse(response.headers.get(this.summaryHeader) ?? 'null');
+        } catch {
+            summary = null;
+        }
+        return { buffer: result && result.byteLength > 0 ? result : null, summary };
     }
 
     async create(request) {
@@ -1248,7 +1259,8 @@ export class EditSession extends EventTarget {
         this.runner = new CommandRunner(this);
         this.snapCache = null;
         this.extraSnaps = [];
-        this.renderState = { running: null, pending: false };
+        this.summary = null;
+        this.renderState = { running: null, pending: false, frame: false };
         this.planeGroup = null;
         this.previewGroup = null;
 
@@ -1398,8 +1410,10 @@ export class EditSession extends EventTarget {
     }
 
     // Redraws the document through view3d/edit/glb, keeping the view; renders requested while one is running
-    // are coalesced into one more.
-    async render() {
+    // are coalesced into one more. session.summary holds the conversion summary of the last drawing.
+    // frame: true frames the camera on the new scene (a first load) instead of keeping the view.
+    async render({ frame = false } = {}) {
+        this.renderState.frame = this.renderState.frame || frame;
         if (this.renderState.running) {
             this.renderState.pending = true;
             return this.renderState.running;
@@ -1408,9 +1422,12 @@ export class EditSession extends EventTarget {
             try {
                 do {
                     this.renderState.pending = false;
-                    const { buffer } = await this.service.glb(this.document.getView3D(), true);
+                    const { buffer, summary } = await this.service.glb(this.document.getView3D(), true);
+                    this.summary = summary;
+                    const preserveView = !this.renderState.frame;
+                    this.renderState.frame = false;
                     if (this.viewer && !this.viewer.disposed) {
-                        await this.viewer.loadGlb(buffer, { preserveView: true });
+                        await this.viewer.loadGlb(buffer, { preserveView });
                     }
                 } while (this.renderState.pending);
             } finally {

@@ -1,7 +1,7 @@
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
 @{
     ViewData["Title"] = "3D View";
-    ViewData["Description"] = "Load DiGi JSON files and view every geometry and visual object in them in 3D, with selection, properties and lighting.";
+    ViewData["Description"] = "Draw and edit DiGi geometry in 3D, or load DiGi JSON files and view every geometry and visual object in them, with selection, properties and lighting.";
 }
 
 @section Styles {
@@ -11,13 +11,15 @@
 <div class="gis-panel gis-panel-full">
     <div class="gltf-layout">
         <aside id="gltf-left-panel" class="gltf-left-panel">
-            @* Data: the JSON files of the scene. Load adds files and converts all loaded files into one scene. *@
+            @* Data: the JSON files of the scene. In edit mode Load adds the files' geometry to the document; otherwise
+               it converts all loaded files into one scene. Export (edit mode) downloads the document. *@
             <div class="gis-card gltf-card" data-expanded="true">
                 <h3 class="gltf-card-title">Data</h3>
                 <input type="file" id="view3d-files" accept=".json,application/json" multiple hidden />
                 <button type="button" id="view3d-load" class="gis-button">Load</button>
                 <ul id="view3d-file-list" class="view3d-file-list" aria-label="Loaded files"></ul>
                 <div id="view3d-message" class="gltf-muted view3d-message" role="status" hidden></div>
+                <button type="button" id="view3d-export" class="gis-button" aria-haspopup="menu" aria-expanded="false" hidden>Export &#9662;</button>
                 <button type="button" id="view3d-clear" class="gis-button" disabled>Clear</button>
             </div>
 
@@ -49,6 +51,40 @@
                         <span class="gltf-control-val">Context menu</span>
                     </div>
                 </div>
+                <div id="view3d-edit-controls" class="gltf-controls-list" hidden>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Typing</span>
+                        <span class="gltf-control-val">Command line</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Enter / Right click</span>
+                        <span class="gltf-control-val">Finish step, repeat last command</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Esc</span>
+                        <span class="gltf-control-val">Cancel</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Ctrl + Z / Ctrl + Y</span>
+                        <span class="gltf-control-val">Undo / Redo</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">Delete</span>
+                        <span class="gltf-control-val">Delete selected</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">F8 / Shift</span>
+                        <span class="gltf-control-val">Ortho</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">x,y[,z] &middot; w x,y,z</span>
+                        <span class="gltf-control-val">Work plane &middot; world point</span>
+                    </div>
+                    <div class="gltf-control-row">
+                        <span class="gltf-control-key">@@dx,dy &middot; d&lt;a &middot; d</span>
+                        <span class="gltf-control-val">Relative &middot; polar &middot; distance lock</span>
+                    </div>
+                </div>
             </div>
 
             @* The viewer engine mounts its environment controls (gizmo, ground, shade, fog, view range) here. *@
@@ -60,10 +96,18 @@
 
         <div id="gltf-left-resizer" class="gltf-resizer" role="separator" aria-label="Resize left panels"></div>
 
-        @* No data-glb-url: the scene comes from the upload (view3d.js posts the files to data-post-url). *@
+        @* No data-glb-url: the scene comes from the upload (view3d.js posts the files to data-post-url) or, in edit
+           mode, from the document (the data-edit-*-url endpoints, View3DEditController). *@
         <div id="gltf-viewer-container"
              data-status-terminal="true"
+             data-command-line="true"
              data-post-url="@Url.Content("~/view3d/glb")"
+             data-edit-document-url="@Url.Content("~/view3d/edit/document")"
+             data-edit-glb-url="@Url.Content("~/view3d/edit/glb")"
+             data-edit-create-url="@Url.Content("~/view3d/edit/create")"
+             data-edit-move-url="@Url.Content("~/view3d/edit/move")"
+             data-edit-rotate-url="@Url.Content("~/view3d/edit/rotate")"
+             data-edit-boolean-url="@Url.Content("~/view3d/edit/boolean")"
              data-summary-header="@DiGi.WebAPI.UI.Constants.Default.View3DSummaryHeaderName">
             <div id="view3d-empty" class="gltf-loader view3d-empty">
                 <p class="gis-loader-text">Load JSON files to view their geometry</p>
@@ -86,8 +130,19 @@
 
         <div id="gltf-resizer" class="gltf-resizer" role="separator" aria-label="Resize panels"></div>
 
-        @* Cards in alphabetical order by title; Selection appears when something is selected. *@
+        @* Create and Modify first (edit mode only, filled by initEditPanels), then the cards in alphabetical order by
+           title; Selection appears when something is selected. *@
         <aside id="gltf-side-panel" class="gltf-side-panel">
+            <div class="gis-card gltf-card" id="view3d-create-card" data-expanded="true" hidden>
+                <h3 class="gltf-card-title">Create</h3>
+                <div id="view3d-create"></div>
+            </div>
+
+            <div class="gis-card gltf-card" id="view3d-modify-card" data-expanded="true" hidden>
+                <h3 class="gltf-card-title">Modify</h3>
+                <div id="view3d-modify"></div>
+            </div>
+
             <div class="gis-card gltf-card" data-expanded="true">
                 <h3 class="gltf-card-title">General</h3>
                 <div id="view3d-general" class="gltf-properties">
@@ -147,6 +202,10 @@
                 "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8/build/index.module.js",
                 "gltf-viewer-core": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-viewer-core.js")",
                 "gltf-viewer-panels": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-viewer-panels.js")",
+                "gltf-edit-core": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-edit-core.js")",
+                "gltf-edit-commands": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-edit-commands.js")",
+                "gltf-edit-panels": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-edit-panels.js")",
+                "gltf-edit-icons": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/gltf-edit-icons.js")",
                 "http-refusal": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/http-refusal.js")",
                 "json-tree": "@FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, "/js/json-tree.js")"
             }
