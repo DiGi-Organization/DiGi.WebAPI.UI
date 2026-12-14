@@ -457,6 +457,242 @@ const digiUser = (function () {
         });
     }
 
+    /**
+     * Wires the personal access token section of the settings page: lists the visitor's active tokens, creates
+     * one (showing its secret this once), and revokes one.
+     *
+     * A personal access token lets a script or an AI model read data as the visitor without the one-hour
+     * session (today: the Orto Data area label export, scope gis.ortoarea.read). The property names are the
+     * wire contract of this application's relay - UserAccessTokenParameter and UserAccessTokenRevokeParameter.
+     * Every value from the service is written with textContent or value, never innerHTML.
+     *
+     * @param {string} sectionId - The id of the element holding the token section.
+     */
+    function setupAccessTokens(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const form = section.querySelector('form');
+        const listElement = section.querySelector('[data-role="list"]');
+        const emptyElement = section.querySelector('[data-role="empty"]');
+        const statusElement = section.querySelector('[data-role="status"]');
+        const secretPanel = section.querySelector('[data-role="secret"]');
+        const secretInput = section.querySelector('[data-role="secret-value"]');
+        const copyButton = section.querySelector('[data-role="copy"]');
+        const submitButton = form ? form.querySelector('button[type="submit"]') : null;
+
+        const showStatus = function (text, isError) {
+            if (!statusElement) {
+                return;
+            }
+
+            statusElement.textContent = text;
+            statusElement.classList.toggle('text-danger', !!isError);
+            statusElement.hidden = !text;
+        };
+
+        const signInAgain = function () {
+            const returnUrl = window.location.pathname + window.location.search;
+            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+        };
+
+        const failure = function (status, what) {
+            if (status === 401) {
+                signInAgain();
+                return;
+            }
+
+            // TODO [UserAccessTokensDeployed]: until api.digiproject.uk serves /user/accesstokens (DiGi.User.WebAPI),
+            // the relay answers 404 and this says why instead of a bare failure. Remove this branch once
+            // GET https://api.digiproject.uk/user/accesstokens answers 401 (not 404) without a token.
+            if (status === 404 && what !== 'revoke') {
+                showStatus('Access tokens are not available yet.', true);
+                return;
+            }
+
+            if (status === 503) {
+                showStatus('The user service is unavailable. Try again later.', true);
+                return;
+            }
+
+            const messages = {
+                400: 'Give the token a name of up to 100 characters (no line breaks) and a lifetime from the list.',
+                404: 'That token was already revoked.',
+                409: 'You already hold the most tokens allowed. Revoke one first.'
+            };
+
+            showStatus(messages[status] || `The tokens could not be ${what === 'list' ? 'read' : what === 'create' ? 'created' : 'revoked'} (status ${status}).`, true);
+        };
+
+        const formatDate = function (value) {
+            const date = new Date(value);
+            return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+        };
+
+        const render = function (tokens) {
+            if (!listElement) {
+                return;
+            }
+
+            listElement.replaceChildren();
+            for (const token of tokens) {
+                const item = document.createElement('li');
+                item.className = 'gis-token-item';
+
+                const text = document.createElement('span');
+                const name = document.createElement('strong');
+                name.textContent = token.Name || '(no name)';
+                text.appendChild(name);
+                text.appendChild(document.createTextNode(` - ${token.Scope || ''}, expires ${formatDate(token.ExpiresAt)}`));
+                item.appendChild(text);
+
+                const revokeButton = document.createElement('button');
+                revokeButton.type = 'button';
+                revokeButton.className = 'gis-button';
+                revokeButton.textContent = 'Revoke';
+                revokeButton.addEventListener('click', function () {
+                    revoke(token.Id, token.Name, revokeButton);
+                });
+                item.appendChild(revokeButton);
+
+                listElement.appendChild(item);
+            }
+
+            if (emptyElement) {
+                emptyElement.hidden = tokens.length !== 0;
+            }
+        };
+
+        const load = async function () {
+            let response = null;
+            try {
+                response = await fetchWithAuth(`${baseUrl()}/user/accesstokens`, { method: 'GET' });
+            } catch (error) {
+                console.error('Error reading access tokens:', error);
+            }
+
+            if (response && response.ok) {
+                let tokens = [];
+                try {
+                    const data = await response.json();
+                    tokens = Array.isArray(data) ? data : [];
+                } catch (error) {
+                    tokens = [];
+                }
+
+                render(tokens);
+                return;
+            }
+
+            failure(response ? response.status : 0, 'list');
+        };
+
+        const revoke = async function (id, name, button) {
+            if (!window.confirm(`Revoke the token "${name || ''}"? Anything using it stops working at once.`)) {
+                return;
+            }
+
+            showStatus('', false);
+            button.disabled = true;
+
+            let response = null;
+            try {
+                response = await fetchWithAuth(`${baseUrl()}/user/accesstokens/revoke`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ Id: id })
+                });
+            } catch (error) {
+                console.error('Error revoking access token:', error);
+            }
+
+            button.disabled = false;
+
+            if (response && response.ok) {
+                showStatus('Token revoked.', false);
+                await load();
+                return;
+            }
+
+            failure(response ? response.status : 0, 'revoke');
+        };
+
+        if (copyButton && secretInput) {
+            copyButton.addEventListener('click', async function () {
+                try {
+                    await navigator.clipboard.writeText(secretInput.value);
+                    copyButton.textContent = 'Copied';
+                } catch (error) {
+                    secretInput.select();
+                }
+            });
+        }
+
+        if (form) {
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+
+                showStatus('', false);
+                if (submitButton) {
+                    submitButton.disabled = true;
+                }
+
+                const nameInput = form.elements['tokenName'];
+                const daysInput = form.elements['tokenDays'];
+
+                let response = null;
+                try {
+                    response = await fetchWithAuth(`${baseUrl()}/user/accesstokens`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            Name: nameInput ? nameInput.value : '',
+                            Days: daysInput ? Number(daysInput.value) : null
+                        })
+                    });
+                } catch (error) {
+                    console.error('Error creating access token:', error);
+                }
+
+                if (submitButton) {
+                    submitButton.disabled = false;
+                }
+
+                if (response && response.ok) {
+                    let secret = '';
+                    try {
+                        const data = await response.json();
+                        secret = data && typeof data.Token === 'string' ? data.Token : '';
+                    } catch (error) {
+                        secret = '';
+                    }
+
+                    if (secretPanel && secretInput) {
+                        secretInput.value = secret;
+                        secretPanel.hidden = false;
+                        if (copyButton) {
+                            copyButton.textContent = 'Copy';
+                        }
+                    }
+
+                    if (nameInput) {
+                        nameInput.value = '';
+                    }
+
+                    showStatus('Token created. Copy it now - it is not shown again.', false);
+                    await load();
+                    return;
+                }
+
+                failure(response ? response.status : 0, 'create');
+            });
+        }
+
+        load();
+    }
+
     // Sliding session. The service issues a token that lives one hour and can only be exchanged while it is
     // still valid, so waiting for the first 401 (fetchWithAuth) makes the one hour a hard limit from sign-in.
     // Instead the token is exchanged shortly before it expires, but only for a visitor who has been active
@@ -563,6 +799,7 @@ const digiUser = (function () {
         logout: logout,
         refresh: refresh,
         setupLoginForm: setupLoginForm,
+        setupAccessTokens: setupAccessTokens,
         setupSettingsForm: setupSettingsForm,
         signIn: signIn
     };
