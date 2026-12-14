@@ -112,10 +112,14 @@
         <div id="gltf-left-resizer" class="gltf-resizer" role="separator" aria-label="Resize left panels"></div>
 
         @* No data-glb-url: the scene comes from the upload (view3d.js posts the files to data-post-url) or, in edit
-           mode, from the document (the data-edit-*-url endpoints, View3DEditController). *@
+           mode, from the document (the data-edit-*-url endpoints, View3DEditController). Settings offers no terrain,
+           fog or view range: terrain is always shown, there is no fog and the view range is unlimited. *@
         <div id="gltf-viewer-container"
              data-status-terminal="true"
              data-command-line="true"
+             data-terrain-setting="false"
+             data-fog-setting="false"
+             data-view-range-setting="false"
              data-post-url="@Url.Content("~/view3d/glb")"
              data-edit-document-url="@Url.Content("~/view3d/edit/document")"
              data-edit-glb-url="@Url.Content("~/view3d/edit/glb")"

@@ -44,6 +44,11 @@
 //   payloads toggle mesh visibility). The controls mount into a host-provided '#gltf-settings'
 //   element when the page has one (the host owns the surrounding card/title/theming); otherwise
 //   the engine creates its own collapsible panel docked to the left edge titled "Settings".
+//   A host can withhold three settings with container attributes; each fixes its value as well:
+//   data-terrain-setting="false" (no "Show terrain" row, terrain and ground always shown),
+//   data-fog-setting="false" (no "Fog" slider, no fog at all) and data-view-range-setting="false"
+//   (no "View range" control, the range is unlimited: nothing is culled by distance). The setters
+//   (setTerrainVisible, setFog, setViewRange, also through a loaded View3D) keep those values.
 // - Shade: the sun casts shadow-mapped shade from every object onto the ground plate and onto
 //   the surrounding objects ("Show shade" checkbox, checked by default; setShadowsVisible()).
 //   The shadow camera is an orthographic box fitted to the scene bounding sphere and anchored to
@@ -196,6 +201,9 @@ const SHADOW_OPACITY = 0.35;
 const VIEW_RANGE_DEFAULT = 2000;
 const VIEW_RANGE_MIN = 100;
 const VIEW_RANGE_MAX = 10000;
+// The terrain clip radius of an unlimited view range: a finite float32, as GLSL ES need not handle
+// an infinite uniform.
+const TERRAIN_CLIP_UNLIMITED = 1e30;
 
 // FogExp2 factor exp(-(density * depth)^2) falls under ~1% at density * depth ≈ 2.15, so a fog
 // slider value of 1 places the fully fogged distance at the scene radius.
@@ -1294,10 +1302,19 @@ export class GltfViewer {
         // View range bounds: the host page may bind them to the scene through the
         // data-view-range-min|max|default attributes; otherwise the engine defaults apply.
         this.viewRangeBounds = this.readViewRangeBounds();
-        this.terrainClip = { value: new THREE.Vector3(0, 0, this.viewRangeBounds.default) };
+
+        // Settings the host withholds (data-*-setting="false"): no control, and the value is fixed -
+        // terrain shown, no fog, an unlimited view range.
+        this.settingsOffered = {
+            terrain: this.container.dataset.terrainSetting !== 'false',
+            fog: this.container.dataset.fogSetting !== 'false',
+            viewRange: this.container.dataset.viewRangeSetting !== 'false'
+        };
+        const viewRange = this.settingsOffered.viewRange ? this.viewRangeBounds.default : Infinity;
+        this.terrainClip = { value: new THREE.Vector3(0, 0, Math.min(viewRange, TERRAIN_CLIP_UNLIMITED)) };
 
         // Environment settings driven by the built-in Settings panel (and the public setters).
-        this.environmentState = { gizmoVisible: true, terrainVisible: true, groundVisible: true, terminalVisible: true, shadowsVisible: true, fog: FOG_DEFAULT, viewRange: this.viewRangeBounds.default, scopeBoxEnabled: false, scopeBoxVisible: true, surroundings: { visible: false, opacity: 0.5 } };
+        this.environmentState = { gizmoVisible: true, terrainVisible: true, groundVisible: true, terminalVisible: true, shadowsVisible: true, fog: this.settingsOffered.fog ? FOG_DEFAULT : 0, viewRange, scopeBoxEnabled: false, scopeBoxVisible: true, surroundings: { visible: false, opacity: 0.5 } };
         // Context objects (surrounding elements): extra payloads kept in their own group per category,
         // outside this.objects and every picking structure, so they can never be selected.
         this.contextGroups = new Map();
@@ -2283,7 +2300,7 @@ export class GltfViewer {
             }
         }
 
-        this.terrainClip.value.set(this.center.x, this.center.z, this.environmentState.viewRange);
+        this.terrainClip.value.set(this.center.x, this.center.z, Math.min(this.environmentState.viewRange, TERRAIN_CLIP_UNLIMITED));
         const terrainMeshes = new Map();
         for (const object of this.objects) {
             if (object.isTerrain && object.mesh) {
@@ -2845,8 +2862,10 @@ export class GltfViewer {
     }
 
     setTerrainVisible(visible) {
-        this.environmentState.terrainVisible = !!visible;
-        this.environmentState.groundVisible = !!visible;
+        // A withheld terrain setting keeps the terrain shown.
+        const value = !!visible || !this.settingsOffered.terrain;
+        this.environmentState.terrainVisible = value;
+        this.environmentState.groundVisible = value;
         if (this.groundGroup) {
             this.groundGroup.visible = !this.hasTerrain && this.environmentState.terrainVisible;
         }
@@ -2860,7 +2879,8 @@ export class GltfViewer {
     // Normalized fog control: 0 disables the fog, 1 places the fully fogged distance at the
     // scene radius. The fog color matches the scene background so distant areas dissolve into it.
     setFog(value) {
-        this.environmentState.fog = THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
+        // A withheld fog setting keeps the fog off.
+        this.environmentState.fog = this.settingsOffered.fog ? THREE.MathUtils.clamp(Number(value) || 0, 0, 1) : 0;
         this.applyFog();
     }
 
@@ -2890,7 +2910,8 @@ export class GltfViewer {
     // responsive.
     setViewRange(range) {
         const value = Number(range);
-        if (!isFinite(value) || value <= 0) {
+        // A withheld view range stays unlimited.
+        if (!this.settingsOffered.viewRange || !isFinite(value) || value <= 0) {
             return;
         }
 
@@ -4539,7 +4560,9 @@ export class GltfViewer {
 
         const terrainLocked = this.container.dataset.terrainLocked === 'true';
         checkboxRow('Show gizmo', this.environmentState.gizmoVisible, (checked) => this.setGizmoVisible(checked));
-        const terrainCheckbox = checkboxRow('Show terrain', this.environmentState.terrainVisible, (checked) => this.setTerrainVisible(checked));
+        const terrainCheckbox = this.settingsOffered.terrain
+            ? checkboxRow('Show terrain', this.environmentState.terrainVisible, (checked) => this.setTerrainVisible(checked))
+            : null;
         if (terrainLocked && terrainCheckbox) {
             terrainCheckbox.disabled = true;
             terrainCheckbox.parentElement.style.opacity = '0.6';
@@ -4624,6 +4647,17 @@ export class GltfViewer {
             syncSurroundingsOpacityRow();
         }
 
+        if (this.settingsOffered.fog) {
+            this.addFogSetting(sliderLabel);
+        }
+
+        if (this.settingsOffered.viewRange) {
+            this.addViewRangeSetting(sliderLabel, floating);
+        }
+    }
+
+    // The "Fog" slider of the Settings panel.
+    addFogSetting(sliderLabel) {
         const fogWrapper = sliderLabel('Fog');
         const fogInput = document.createElement('input');
         fogInput.type = 'range';
@@ -4634,7 +4668,10 @@ export class GltfViewer {
         fogInput.style.width = '100%';
         fogInput.addEventListener('input', () => this.setFog(parseFloat(fogInput.value)));
         fogWrapper.appendChild(fogInput);
+    }
 
+    // The "View range" slider and numeric input of the Settings panel.
+    addViewRangeSetting(sliderLabel, floating) {
         const rangeWrapper = sliderLabel('View range');
         const rangeSlider = document.createElement('input');
         rangeSlider.type = 'range';
