@@ -621,12 +621,34 @@ const digiUser = (function () {
 
         if (copyButton && secretInput) {
             copyButton.addEventListener('click', async function () {
-                try {
-                    await navigator.clipboard.writeText(secretInput.value);
-                    copyButton.textContent = 'Copied';
-                } catch (error) {
-                    secretInput.select();
+                // The asynchronous clipboard API is refused when the document is not focused, in an embedded
+                // browser or outside a secure context. Selecting the field alone copies nothing, so the refusal
+                // falls back to the synchronous copy of the selected field, still inside the click.
+                let copied = false;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    try {
+                        await navigator.clipboard.writeText(secretInput.value);
+                        copied = true;
+                    } catch (error) {
+                        copied = false;
+                    }
                 }
+
+                if (!copied) {
+                    secretInput.focus();
+                    secretInput.select();
+                    secretInput.setSelectionRange(0, secretInput.value.length);
+                    try {
+                        copied = document.execCommand('copy');
+                    } catch (error) {
+                        copied = false;
+                    }
+                }
+
+                copyButton.textContent = copied ? 'Copied' : 'Copy';
+                showStatus(copied
+                    ? 'Token copied to the clipboard.'
+                    : 'The browser did not allow copying. The token is selected: press Ctrl+C (Cmd+C on a Mac).', !copied);
             });
         }
 
