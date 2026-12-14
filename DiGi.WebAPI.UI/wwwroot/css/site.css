@@ -1,14 +1,6 @@
 /* digi.digiproject.uk - rules of this site only. The shell (header, footer, cards, buttons, tables) comes from
    digi-web.css (DiGi.WebAPI) and the viewer from gltf-viewer.css (DiGi.GLTF.WebAPI), both copied at build. */
 
-/* Header word mark in place of a logo image. */
-.digi-logo-text {
-    font-size: 1.6rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--primary-color);
-}
-
 /* Main menu */
 .button-container {
     display: flex;

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1752 700" width="1752" height="700" role="img" aria-label="DiGi DigiProject">
+  <!-- Companion of the GIS logo (gis.digiproject.uk): same palette, hexagon nodes and two-line word mark.
+       The icon is an isometric cube - the 3D view of DiGi geometry. Letters are paths, so no font is needed. -->
+  <defs>
+    <path id="node" d="M0-76 65.8-38V38L0 76-65.8 38V-38Z"/>
+    <path id="core" d="M0-42 36.4-21V21L0 42-36.4 21V-21Z"/>
+  </defs>
+
+  <!-- Cube -->
+  <path fill="#4a9a98" d="M350 62 598 205 350 348 102 205Z"/>
+  <path fill="#4a9a98" fill-opacity="0.28" d="M350 348 598 205V491L350 634Z"/>
+  <g fill="none" stroke="#234160" stroke-width="36" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M350 62 598 205V491L350 634 102 491V205Z"/>
+    <path d="M102 205 350 348 598 205M350 348V634"/>
+  </g>
+
+  <!-- Nodes -->
+  <g fill="#234160">
+    <use href="#node" x="350" y="348"/>
+    <use href="#node" x="102" y="205"/>
+    <use href="#node" x="598" y="205"/>
+    <use href="#node" x="350" y="624"/>
+  </g>
+  <g fill="#6fbab7">
+    <use href="#core" x="350" y="348"/>
+    <use href="#core" x="102" y="205"/>
+    <use href="#core" x="598" y="205"/>
+    <use href="#core" x="350" y="624"/>
+  </g>
+
+  <!-- DiGi -->
+  <g fill="none" stroke="#3f3f3d" stroke-width="54">
+    <path d="M827 167H892A92 92 0 0 1 892 351H827Z"/>
+    <path d="M1066 212V378"/>
+    <path d="M1306 200A92 92 0 1 0 1328 259H1240"/>
+    <path d="M1414 212V378"/>
+  </g>
+  <g fill="#3f3f3d">
+    <path d="M1039 140H1093V190H1039ZM1387 140H1441V190H1387Z"/>
+  </g>
+
+  <!-- DIGIPROJECT -->
+  <g fill="none" stroke="#3f3f3d" stroke-width="21">
+    <path d="M813 455.5H840A39 39 0 0 1 840 533.5H813Z"/>
+    <path d="M912 445V544"/>
+    <path d="M1009 466A39 39 0 1 0 1019 494.5H985"/>
+    <path d="M1051 445V544"/>
+    <path d="M1096 544V455.5H1129A25 25 0 0 1 1129 505.5H1096"/>
+    <path d="M1196 544V455.5H1229A24 24 0 0 1 1229 503.5H1196M1226 503.5 1260 544"/>
+    <circle cx="1327" cy="494.5" r="39"/>
+    <path d="M1442 445V511A22.5 22.5 0 0 1 1397 511"/>
+    <path d="M1541 455.5H1489V533.5H1541M1489 494H1535"/>
+    <path d="M1637 470A39 39 0 1 0 1637 519"/>
+    <path d="M1662 455.5H1742M1702 455.5V544"/>
+  </g>
+</svg>
