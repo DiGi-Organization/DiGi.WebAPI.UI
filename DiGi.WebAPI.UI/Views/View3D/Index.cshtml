@@ -10,7 +10,14 @@
 
 <div class="gis-panel gis-panel-full">
     <div class="gltf-layout">
+        @* Left panel: Modify first (edit mode only, filled by initEditPanels), then Data and General (the scene and its
+           counts), Controls and Settings. *@
         <aside id="gltf-left-panel" class="gltf-left-panel">
+            <div class="gis-card gltf-card" id="view3d-modify-card" data-expanded="true" hidden>
+                <h3 class="gltf-card-title">Modify</h3>
+                <div id="view3d-modify"></div>
+            </div>
+
             @* Data: the JSON files of the scene. In edit mode Load adds the files' geometry to the document; otherwise
                it converts all loaded files into one scene. Export (edit mode) downloads the document. *@
             <div class="gis-card gltf-card" data-expanded="true">
@@ -21,6 +28,14 @@
                 <div id="view3d-message" class="gltf-muted view3d-message" role="status" hidden></div>
                 <button type="button" id="view3d-export" class="gis-button" aria-haspopup="menu" aria-expanded="false" hidden>Export &#9662;</button>
                 <button type="button" id="view3d-clear" class="gis-button" disabled>Clear</button>
+            </div>
+
+            <div class="gis-card gltf-card" data-expanded="true">
+                <h3 class="gltf-card-title">General</h3>
+                <div id="view3d-general" class="gltf-properties">
+                    <span class="gltf-muted">No files loaded.</span>
+                </div>
+                <button type="button" id="view3d-general-details" class="gis-button" disabled>Details</button>
             </div>
 
             <div class="gis-card gltf-card">
@@ -130,25 +145,12 @@
 
         <div id="gltf-resizer" class="gltf-resizer" role="separator" aria-label="Resize panels"></div>
 
-        @* Create and Modify first (edit mode only, filled by initEditPanels), then the cards in alphabetical order by
-           title; Selection appears when something is selected. *@
+        @* Create first (edit mode only, filled by initEditPanels), then the cards in alphabetical order by title;
+           Selection appears when something is selected. Modify and General are in the left panel. *@
         <aside id="gltf-side-panel" class="gltf-side-panel">
             <div class="gis-card gltf-card" id="view3d-create-card" data-expanded="true" hidden>
                 <h3 class="gltf-card-title">Create</h3>
                 <div id="view3d-create"></div>
-            </div>
-
-            <div class="gis-card gltf-card" id="view3d-modify-card" data-expanded="true" hidden>
-                <h3 class="gltf-card-title">Modify</h3>
-                <div id="view3d-modify"></div>
-            </div>
-
-            <div class="gis-card gltf-card" data-expanded="true">
-                <h3 class="gltf-card-title">General</h3>
-                <div id="view3d-general" class="gltf-properties">
-                    <span class="gltf-muted">No files loaded.</span>
-                </div>
-                <button type="button" id="view3d-general-details" class="gis-button" disabled>Details</button>
             </div>
 
             @* No date or time: the light is placed by its two angles. *@
