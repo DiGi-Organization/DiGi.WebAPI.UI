@@ -4,7 +4,8 @@
  * Owned by DiGi.User.WebAPI.UI and copied into each host by a build target: edit it there, never in a host's
  * wwwroot. The host's layout supplies the elements looked up by id below (gis-user-login, gis-user-toggle,
  * gis-user-menu, gis-user-name, gis-user-email, gis-user-logout), its sign-in view the form ones
- * (gis-login-error, gis-login-submit).
+ * (gis-login-error, gis-login-submit) and its settings view the settings ones (gis-settings-email,
+ * gis-settings-status, gis-settings-submit).
  *
  * The session token is not here, and cannot be: it lives in an HttpOnly cookie written by this
  * application's server, so every function below asks this application's own /user endpoints and lets the
@@ -194,6 +195,15 @@ const digiUser = (function () {
             return;
         }
 
+        showIdentity(user);
+    }
+
+    /**
+     * Writes a user record into the header's profile menu: the name on the first line, the e-mail under it.
+     *
+     * @param {Object} user - The user record (Email, FirstName, LastName).
+     */
+    function showIdentity(user) {
         const nameElement = document.getElementById('gis-user-name');
         const emailElement = document.getElementById('gis-user-email');
 
@@ -306,6 +316,147 @@ const digiUser = (function () {
         });
     }
 
+    /**
+     * Wires the settings form: fills it from the signed-in visitor's record, then saves the first and last
+     * name and shows the stored result, in the form and in the header.
+     *
+     * The property names are the wire contract of this application's settings action - they must match
+     * UserSettingsParameter. A visitor whose session is over is sent to the sign-in page, which returns here.
+     *
+     * @param {string} formId - The id of the settings form.
+     */
+    function setupSettingsForm(formId) {
+        const form = document.getElementById(formId);
+        if (!form) {
+            return;
+        }
+
+        const statusElement = document.getElementById('gis-settings-status');
+        const submitButton = document.getElementById('gis-settings-submit');
+        const emailElement = document.getElementById('gis-settings-email');
+        const firstNameInput = form.elements['firstName'];
+        const lastNameInput = form.elements['lastName'];
+
+        const showStatus = function (text, isError) {
+            if (!statusElement) {
+                return;
+            }
+
+            statusElement.textContent = text;
+            statusElement.classList.toggle('text-danger', !!isError);
+            statusElement.hidden = !text;
+        };
+
+        const signInAgain = function () {
+            const returnUrl = window.location.pathname + window.location.search;
+            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+        };
+
+        // value, never innerHTML: the names come from the user record in the database.
+        const fill = function (user) {
+            if (firstNameInput) {
+                firstNameInput.value = user.FirstName || '';
+            }
+
+            if (lastNameInput) {
+                lastNameInput.value = user.LastName || '';
+            }
+
+            if (emailElement) {
+                emailElement.textContent = user.Email || '';
+            }
+        };
+
+        const setBusy = function (busy) {
+            if (submitButton) {
+                submitButton.disabled = busy;
+            }
+
+            form.setAttribute('aria-busy', busy ? 'true' : 'false');
+        };
+
+        setBusy(true);
+        getUser().then(function (user) {
+            if (!user) {
+                signInAgain();
+                return;
+            }
+
+            fill(user);
+            setBusy(false);
+        });
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+
+            showStatus('', false);
+            setBusy(true);
+
+            let response = null;
+
+            try {
+                response = await fetchWithAuth(`${baseUrl()}/user/settings`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        FirstName: firstNameInput ? firstNameInput.value : '',
+                        LastName: lastNameInput ? lastNameInput.value : ''
+                    })
+                });
+            } catch (error) {
+                console.error('Error saving settings:', error);
+            }
+
+            setBusy(false);
+
+            if (response && response.ok) {
+                let user = null;
+
+                try {
+                    const data = await response.json();
+                    user = Array.isArray(data) ? (data[0] || null) : data;
+                } catch (error) {
+                    user = null;
+                }
+
+                if (user) {
+                    fill(user);
+                    showIdentity(user);
+                }
+
+                showStatus('Saved.', false);
+                return;
+            }
+
+            const status = response ? response.status : 0;
+
+            if (status === 401) {
+                signInAgain();
+                return;
+            }
+
+            if (status === 400) {
+                showStatus('A name can be at most ' + (firstNameInput ? firstNameInput.maxLength : 100) + ' characters and cannot contain line breaks or tabs.', true);
+                return;
+            }
+
+            // TODO [UserSettingsDeployed]: until api.digiproject.uk serves POST /user/settings (DiGi.User.WebAPI),
+            // the relay answers 404 and this says why instead of a bare failure. Remove this branch once
+            // GET https://api.digiproject.uk/information/endpoints?includeignored=true lists user/settings.
+            if (status === 404) {
+                showStatus('Changing settings is not available yet.', true);
+                return;
+            }
+
+            if (status === 503) {
+                showStatus('The user service is unavailable. Try again later.', true);
+                return;
+            }
+
+            showStatus('Saving failed. Try again later.', true);
+        });
+    }
+
     // Sliding session. The service issues a token that lives one hour and can only be exchanged while it is
     // still valid, so waiting for the first 401 (fetchWithAuth) makes the one hour a hard limit from sign-in.
     // Instead the token is exchanged shortly before it expires, but only for a visitor who has been active
@@ -412,6 +563,7 @@ const digiUser = (function () {
         logout: logout,
         refresh: refresh,
         setupLoginForm: setupLoginForm,
+        setupSettingsForm: setupSettingsForm,
         signIn: signIn
     };
 })();

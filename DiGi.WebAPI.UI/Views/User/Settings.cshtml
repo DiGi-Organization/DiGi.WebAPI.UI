@@ -1,0 +1,43 @@
+@{
+    // Rendered by UserController.Settings of DiGi.User.WebAPI.UI, which sends a visitor with no session to /login first.
+    ViewData["Title"] = "Settings";
+    ViewData["Description"] = "Change the settings of your DigiProject account on digi.digiproject.uk.";
+    ViewData["Robots"] = "noindex, nofollow";
+}
+
+<div class="gis-home-container">
+    <div class="gis-about-card">
+        <h1 class="gis-title-large">Settings</h1>
+        <p>
+            Signed in as <strong id="gis-settings-email"></strong>. The name is shown in the Profile menu; leave a
+            field empty to clear it. The e-mail address and password are managed by the DigiProject team.
+        </p>
+
+        @* maxlength matches DiGi.User.WebAPI Constants.Default.UserNameMaxLength; the service enforces it. *@
+        <form id="gis-settings-form" class="login-form">
+            <label class="login-field">First name
+                <input type="text" name="firstName" autocomplete="given-name" maxlength="100" />
+            </label>
+            <label class="login-field">Last name
+                <input type="text" name="lastName" autocomplete="family-name" maxlength="100" />
+            </label>
+
+            <p id="gis-settings-status" role="status" aria-live="polite" hidden></p>
+
+            <button id="gis-settings-submit" type="submit" class="gis-button">Save</button>
+        </form>
+
+        <noscript>
+            <p class="text-danger">Changing settings needs JavaScript to be enabled.</p>
+        </noscript>
+
+        <a href="~/" class="back-button">&larr; Return to Main Menu</a>
+    </div>
+</div>
+
+@section Scripts {
+    @* user.js is already loaded by the layout for the header control, so only the wiring is needed here. *@
+    <script>
+        digiUser.setupSettingsForm('gis-settings-form');
+    </script>
+}
