@@ -24,6 +24,39 @@
         text-decoration: underline;
     }
 
+/* Sign-in page (Views/User/Login.cshtml): stacked labels over full-width fields on the centred card. */
+.login-form {
+    margin-top: 20px;
+    text-align: left;
+}
+
+.login-field {
+    display: block;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+}
+
+    .login-field input {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        margin-top: 4px;
+        border: 1px solid var(--border-color);
+        border-radius: 4px;
+        /* 16px keeps a phone browser from zooming into the field on focus. */
+        font-size: 1rem;
+    }
+
+        .login-field input:focus {
+            border-color: var(--primary-color);
+        }
+
+.login-form .gis-button {
+    margin-top: 6px;
+}
+
 /* Header and footer collapse tab */
 .gis-layout-toggle {
     position: absolute;

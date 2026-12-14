@@ -43,6 +43,14 @@
 		<Copy SourceFiles="@(GLTFViewerAsset)" DestinationFiles="@(GLTFViewerAsset->'$(ProjectDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
 	</Target>
 
+	<!-- Sign-in: user.js, the header's session helper (DiGi.User.WebAPI.UI). -->
+	<Target Name="CopyUserAssets" BeforeTargets="Build">
+		<ItemGroup>
+			<UserAsset Include="$(ProjectDir)..\..\DiGi.User.WebAPI.UI\DiGi.User.WebAPI.UI\wwwroot\**\*.*" />
+		</ItemGroup>
+		<Copy SourceFiles="@(UserAsset)" DestinationFiles="@(UserAsset->'$(ProjectDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+	</Target>
+
 	<!-- The application runs from ..\bin (IIS and BuildAll), so the static files go beside it. -->
 	<Target Name="CopyWwwroot" AfterTargets="Build">
 		<ItemGroup>
@@ -69,6 +77,9 @@
 		</Reference>
 		<Reference Include="DiGi.Serilog">
 			<HintPath>..\..\DiGi.Serilog\bin\DiGi.Serilog.dll</HintPath>
+		</Reference>
+		<Reference Include="DiGi.User.WebAPI.UI">
+			<HintPath>..\..\DiGi.User.WebAPI.UI\bin\DiGi.User.WebAPI.UI.dll</HintPath>
 		</Reference>
 		<Reference Include="DiGi.WebAPI">
 			<HintPath>..\..\DiGi.WebAPI\bin\DiGi.WebAPI.dll</HintPath>

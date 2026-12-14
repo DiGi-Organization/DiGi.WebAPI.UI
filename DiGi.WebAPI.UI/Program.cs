@@ -42,6 +42,11 @@ webApplicationBuilder.Services.AddResponseCompression(responseCompressionOptions
     responseCompressionOptions.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(["model/gltf-binary"]);
 });
 
+// Sign-in (DiGi.WebAPI.UI#6): the relay of DiGi.User.WebAPI.UI - /login, user/login, user/me, user/session,
+// user/session/refresh, user/logout - with this host's own host-only HttpOnly cookie. Its UserController is found as an
+// application part of the referenced assembly; this registers the HTTP client it relays through.
+await DiGi.User.WebAPI.UI.Modify.InitializeAsync(webApplicationBuilder.Services);
+
 webApplicationBuilder.Services.AddControllersWithViews();
 
 WebApplication webApplication = webApplicationBuilder.Build();

@@ -1,0 +1,47 @@
+@{
+    // Rendered by UserController.Login of DiGi.User.WebAPI.UI, which sets ReturnUrl to a local address only.
+    ViewData["Title"] = "Sign in";
+    ViewData["Description"] = "Sign in to digi.digiproject.uk with your DigiProject account.";
+    ViewData["Robots"] = "noindex, nofollow";
+
+    string returnUrl = ViewData["ReturnUrl"] as string ?? Url.Content("~/");
+}
+
+<div class="gis-home-container">
+    <div class="gis-about-card">
+        <h1 class="gis-title-large">Sign in</h1>
+        <p>
+            Sign in with the e-mail address and password of your DigiProject account. Accounts are created by the
+            DigiProject team - there is no self-registration and no password reset here.
+        </p>
+
+        <form id="gis-login-form" class="login-form" data-return-url="@returnUrl">
+            <label class="login-field">E-mail
+                <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" required />
+            </label>
+            <label class="login-field">Password
+                <input type="password" name="password" autocomplete="current-password" required />
+            </label>
+
+            @* One message for every refusal. A wrong password, an unknown address and an account whose credential was
+               never set are a single 401 to the authentication service, and they stay a single answer here: telling
+               them apart would tell anyone probing which addresses exist. *@
+            <p id="gis-login-error" class="text-danger" role="alert" hidden></p>
+
+            <button id="gis-login-submit" type="submit" class="gis-button">Sign in</button>
+        </form>
+
+        <noscript>
+            <p class="text-danger">Signing in needs JavaScript to be enabled.</p>
+        </noscript>
+
+        <a href="~/" class="back-button">&larr; Return to Main Menu</a>
+    </div>
+</div>
+
+@section Scripts {
+    @* user.js is already loaded by the layout for the header control, so only the wiring is needed here. *@
+    <script>
+        digiUser.setupLoginForm('gis-login-form');
+    </script>
+}
