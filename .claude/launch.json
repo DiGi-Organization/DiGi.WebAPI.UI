@@ -10,7 +10,7 @@
     {
       "name": "digi-gis-webapi-ui",
       "runtimeExecutable": "dotnet",
-      "runtimeArgs": ["run", "--project", "C:/Users/jakub/GitHub/DiGi/DiGi.GIS.WebAPI.UI/DiGi.GIS.WebAPI.UI/DiGi.GIS.WebAPI.UI.csproj", "--no-launch-profile", "--urls", "http://localhost:5217", "--environment", "Development"],
+      "runtimeArgs": ["run", "--project", "../DiGi.GIS.WebAPI.UI/DiGi.GIS.WebAPI.UI/DiGi.GIS.WebAPI.UI.csproj", "--no-launch-profile", "--urls", "http://localhost:5217", "--environment", "Development"],
       "port": 5217
     }
   ]
