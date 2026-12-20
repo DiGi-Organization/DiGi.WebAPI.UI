@@ -70,7 +70,7 @@ const digiUser = (function () {
      *
      * @param {string} email - The e-mail address identifying the account.
      * @param {string} password - The password submitted for the account.
-     * @returns {Promise<boolean>} True when the session was established.
+     * @returns {Promise<{succeeded: boolean, limited: boolean, retryAfterSeconds: number|null}>} Whether the session was established, whether the service refused the attempt because of its limit, and how many seconds it named when it did.
      */
     async function signIn(email, password) {
         const response = await fetch(`${baseUrl()}/user/login`, {
@@ -79,7 +79,25 @@ const digiUser = (function () {
             body: JSON.stringify({ Email: email, Password: password })
         });
 
-        return response.ok;
+        if (response.status === 429) {
+            return { succeeded: false, limited: true, retryAfterSeconds: retryAfterSeconds(response) };
+        }
+
+        return { succeeded: response.ok, limited: false, retryAfterSeconds: null };
+    }
+
+    /**
+     * The wait a 429 named, in whole seconds, or null when it named none this page can show.
+     *
+     * The service sends the number of seconds; a date form is not something this page can count down, so it is
+     * reported as no number rather than misread as one.
+     *
+     * @param {Response} response - The answer of the sign-in request.
+     * @returns {number|null} The seconds to wait, or null.
+     */
+    function retryAfterSeconds(response) {
+        const value = Number(response.headers.get('Retry-After'));
+        return Number.isFinite(value) && value > 0 ? Math.ceil(value) : null;
     }
 
     /**
@@ -285,10 +303,10 @@ const digiUser = (function () {
                 submitButton.disabled = true;
             }
 
-            let succeeded = false;
+            let signInResult = { succeeded: false, limited: false, retryAfterSeconds: null };
 
             try {
-                succeeded = await signIn(emailInput ? emailInput.value : '', passwordInput ? passwordInput.value : '');
+                signInResult = await signIn(emailInput ? emailInput.value : '', passwordInput ? passwordInput.value : '');
             } catch (error) {
                 console.error('Error signing in:', error);
             }
@@ -297,20 +315,28 @@ const digiUser = (function () {
                 submitButton.disabled = false;
             }
 
-            if (succeeded) {
+            if (signInResult.succeeded) {
                 window.location.assign(form.dataset.returnUrl || window.AppBaseUrl || '/');
                 return;
             }
 
-            // One message for every refusal. A wrong password, an unknown address and an account with no
-            // stored credential are one answer to this page by design, and saying more would tell anyone
-            // probing which addresses exist. The password is cleared, the address left to be corrected.
+            // One message for every refusal, and one more for the limit. A wrong password, an unknown address and
+            // an account with no stored credential stay one answer by design, and saying more would tell anyone
+            // probing which addresses exist. The limit's message names the wait the service gave, and it reads the
+            // same for an account that exists and one that does not - the service answers 429 the same way for
+            // both, so this page cannot tell them apart either. Nothing here says the account is locked: the
+            // limit counts attempts, and a correct password still signs in while it applies
+            // (DiGi-Organization/DiGi.User.WebAPI#6).
             if (passwordInput) {
                 passwordInput.value = '';
             }
 
             if (errorElement) {
-                errorElement.textContent = 'Sign in failed. Check your e-mail address and password.';
+                errorElement.textContent = signInResult.limited
+                    ? (signInResult.retryAfterSeconds !== null
+                        ? `Too many attempts. Try again in ${signInResult.retryAfterSeconds} seconds.`
+                        : 'Too many attempts. Try again later.')
+                    : 'Sign in failed. Check your e-mail address and password.';
                 errorElement.hidden = false;
             }
         });
