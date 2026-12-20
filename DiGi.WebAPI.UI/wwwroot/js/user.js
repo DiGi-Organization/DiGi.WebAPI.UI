@@ -488,7 +488,9 @@ const digiUser = (function () {
      * one (showing its secret this once), and revokes one.
      *
      * A personal access token lets a script or an AI model read data as the visitor without the one-hour
-     * session (today: the Orto Data area label export, scope gis.ortoarea.read). The property names are the
+     * session, for the scope the card's choice sends: gis.ortoarea.read for the Orto Data area label export,
+     * node.read for the visitor's machines, their specifications and fit, jobs, workflows and events (never
+     * events of severity Security). The property names are the
      * wire contract of this application's relay - UserAccessTokenParameter and UserAccessTokenRevokeParameter.
      * Every value from the service is written with textContent or value, never innerHTML.
      *
@@ -544,7 +546,7 @@ const digiUser = (function () {
             }
 
             const messages = {
-                400: 'Give the token a name of up to 100 characters (no line breaks) and a lifetime from the list.',
+                400: 'Give the token a name of up to 100 characters (no line breaks), a lifetime from the list and a scope from the list.',
                 404: 'That token was already revoked.',
                 409: 'You already hold the most tokens allowed. Revoke one first.'
             };
@@ -689,6 +691,7 @@ const digiUser = (function () {
 
                 const nameInput = form.elements['tokenName'];
                 const daysInput = form.elements['tokenDays'];
+                const scopeInput = form.elements['tokenScope'];
 
                 let response = null;
                 try {
@@ -697,7 +700,8 @@ const digiUser = (function () {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             Name: nameInput ? nameInput.value : '',
-                            Days: daysInput ? Number(daysInput.value) : null
+                            Days: daysInput ? Number(daysInput.value) : null,
+                            Scope: scopeInput ? scopeInput.value : null
                         })
                     });
                 } catch (error) {

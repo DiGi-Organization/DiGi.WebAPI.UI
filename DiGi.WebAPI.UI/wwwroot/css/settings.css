@@ -1,0 +1,233 @@
+/* ==========================================================================
+   settings.css - the styles of the shared settings pages (Account, Integrations, Nodes).
+   Owner: DiGi.User.WebAPI.UI (DiGi.User.WebAPI.UI/wwwroot/css/settings.css). Edit it ONLY here: the hosts
+   (DiGi.GIS.WebAPI.UI, DiGi.WebAPI.UI) receive a build-time copy through their CopyUserAssets target, so an
+   edit made in a copy is overwritten by the next build.
+
+   It styles only what the shared views add: the tab bar, the cards, the stacked form fields and the
+   access-token card. The base shell (digi-web.css: --primary-color and friends, .gis-button, .text-danger)
+   is loaded before it by every host's layout, so the custom properties below fall back to their own values
+   when a host does not load that sheet.
+   ========================================================================== */
+
+/* --- Tab bar: a row of links, aria-current="page" on the active one (no JavaScript state) --- */
+.settings-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0 0 1.25rem;
+    padding: 0;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.settings-tab {
+    display: inline-block;
+    padding: 0.6rem 1rem;
+    color: var(--text-muted, #666);
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 3px solid transparent;
+    margin-bottom: -1px;
+    border-radius: 4px 4px 0 0;
+}
+
+.settings-tab:hover {
+    color: var(--text-active-link, #005a9e);
+    background: var(--primary-light, #e1f0fe);
+}
+
+.settings-tab[aria-current="page"] {
+    color: var(--primary-color, #0078d4);
+    background: var(--bg-card, #ffffff);
+    border-bottom-color: var(--primary-color, #0078d4);
+}
+
+/* --- Page container and cards --- */
+.settings-panel {
+    max-width: 60rem;
+    margin: 0 auto;
+    padding: 1rem 1rem 3rem;
+}
+
+.settings-card {
+    background: var(--bg-card, #ffffff);
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 8px;
+    box-shadow: var(--shadow-small, 0 2px 4px rgba(0, 0, 0, 0.05));
+    padding: 1.5rem;
+    margin-bottom: 1.25rem;
+}
+
+.settings-card-narrow {
+    max-width: 34rem;
+}
+
+.settings-title {
+    margin: 0 0 0.75rem;
+    font-size: 1.25rem;
+    color: var(--text-dark, #333);
+}
+
+.settings-card-text {
+    margin: 0 0 1rem;
+    color: var(--text-muted, #666);
+}
+
+/* --- Hero card of the Account tab --- */
+.settings-hero-card {
+    text-align: center;
+}
+
+.settings-hero-icon {
+    color: var(--primary-color, #0078d4);
+    margin-bottom: 0.5rem;
+}
+
+.settings-hero-icon svg {
+    vertical-align: middle;
+}
+
+.settings-title-hero {
+    margin: 0 0 0.5rem;
+    font-size: 1.75rem;
+    color: var(--text-dark, #333);
+}
+
+.settings-hero-text {
+    color: var(--text-muted, #666);
+    margin: 0 0 1.25rem;
+}
+
+/* --- Stacked label over a full-width field --- */
+.settings-field-label {
+    display: block;
+    font-weight: 600;
+    color: var(--text-dark, #333);
+    margin-bottom: 0.75rem;
+}
+
+.settings-field-label input,
+.settings-field-label select {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 0.25rem;
+    padding: 0.5rem 0.6rem;
+    font: inherit;
+    color: var(--text-dark, #333);
+    background: var(--bg-card, #ffffff);
+    border: 1px solid var(--border-color, #ccc);
+    border-radius: 4px;
+}
+
+.settings-field-label input:focus,
+.settings-field-label select:focus {
+    outline: none;
+    border-color: var(--primary-color, #0078d4);
+    box-shadow: 0 0 0 2px var(--primary-light, #e1f0fe);
+}
+
+.settings-field-label input[readonly] {
+    background: var(--bg-table-zebra, #f8f9fa);
+}
+
+/* Plain-words explanation under a field - the scope choice of the Integrations tab. */
+.settings-field-hint {
+    margin: -0.25rem 0 1rem;
+    font-size: 0.875rem;
+    color: var(--text-muted, #666);
+}
+
+/* --- Access-token card (Integrations tab) --- */
+.settings-token-secret {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+.settings-token-secret[hidden] {
+    display: none;
+}
+
+.settings-token-secret .settings-field-label {
+    flex: 1;
+    margin-bottom: 0;
+}
+
+.settings-token-secret input {
+    font-family: var(--font-mono, monospace);
+}
+
+.settings-token-heading {
+    margin: 1.5rem 0 0.5rem;
+    font-size: 1rem;
+    color: var(--text-dark, #333);
+}
+
+.settings-token-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+/* .gis-token-item and the revoke button inside it are created by user.js's setupAccessTokens, which owns
+   these class names; they are styled here so the card looks the same on every host. */
+.settings-token-list .gis-token-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.settings-token-list .gis-token-item:last-child {
+    border-bottom: none;
+}
+
+.settings-token-help {
+    margin-top: 1.25rem;
+    color: var(--text-muted, #666);
+}
+
+.settings-token-help pre {
+    overflow-x: auto;
+    background: var(--bg-table-zebra, #f8f9fa);
+    border: 1px solid var(--border-color-light, #e0e0e0);
+    border-radius: 4px;
+    padding: 0.5rem 0.75rem;
+}
+
+.settings-token-help code {
+    font-family: var(--font-mono, monospace);
+}
+
+/* --- Back link --- */
+.settings-back {
+    display: inline-block;
+    margin-top: 1.25rem;
+    color: var(--primary-color, #0078d4);
+    text-decoration: none;
+}
+
+.settings-back:hover {
+    color: var(--primary-hover, #005a9e);
+    text-decoration: underline;
+}
+
+/* --- Phone --- */
+@media (max-width: 600px) {
+    .settings-panel {
+        padding: 0.75rem 0.75rem 2rem;
+    }
+
+    .settings-card {
+        padding: 1rem;
+    }
+
+    .settings-token-secret {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
