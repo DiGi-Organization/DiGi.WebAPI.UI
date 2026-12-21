@@ -70,7 +70,7 @@ const digiUser = (function () {
      *
      * @param {string} email - The e-mail address identifying the account.
      * @param {string} password - The password submitted for the account.
-     * @returns {Promise<{succeeded: boolean, limited: boolean, retryAfterSeconds: number|null}>} Whether the session was established, whether the service refused the attempt because of its limit, and how many seconds it named when it did.
+     * @returns {Promise<{succeeded: boolean, limited: boolean, unavailable: boolean, retryAfterSeconds: number|null}>} Whether the session was established, whether the service refused the attempt because of its limit, whether the relay or the service failed (a 5xx) rather than refused, and how many seconds the limit named.
      */
     async function signIn(email, password) {
         const response = await fetch(`${baseUrl()}/user/login`, {
@@ -80,10 +80,10 @@ const digiUser = (function () {
         });
 
         if (response.status === 429) {
-            return { succeeded: false, limited: true, retryAfterSeconds: retryAfterSeconds(response) };
+            return { succeeded: false, limited: true, unavailable: false, retryAfterSeconds: retryAfterSeconds(response) };
         }
 
-        return { succeeded: response.ok, limited: false, retryAfterSeconds: null };
+        return { succeeded: response.ok, limited: false, unavailable: response.status >= 500, retryAfterSeconds: null };
     }
 
     /**
@@ -303,12 +303,13 @@ const digiUser = (function () {
                 submitButton.disabled = true;
             }
 
-            let signInResult = { succeeded: false, limited: false, retryAfterSeconds: null };
+            let signInResult = { succeeded: false, limited: false, unavailable: false, retryAfterSeconds: null };
 
             try {
                 signInResult = await signIn(emailInput ? emailInput.value : '', passwordInput ? passwordInput.value : '');
             } catch (error) {
                 console.error('Error signing in:', error);
+                signInResult = { succeeded: false, limited: false, unavailable: true, retryAfterSeconds: null };
             }
 
             if (submitButton) {
@@ -326,7 +327,8 @@ const digiUser = (function () {
             // same for an account that exists and one that does not - the service answers 429 the same way for
             // both, so this page cannot tell them apart either. Nothing here says the account is locked: the
             // limit counts attempts, and a correct password still signs in while it applies
-            // (DiGi-Organization/DiGi.User.WebAPI#6).
+            // (DiGi-Organization/DiGi.User.WebAPI#6). A 5xx is not a refusal: the relay or the service failed,
+            // and blaming the address and password for it hid an outage (DiGi-Organization/DiGi.User.WebAPI.UI#18).
             if (passwordInput) {
                 passwordInput.value = '';
             }
@@ -336,7 +338,9 @@ const digiUser = (function () {
                     ? (signInResult.retryAfterSeconds !== null
                         ? `Too many attempts. Try again in ${signInResult.retryAfterSeconds} seconds.`
                         : 'Too many attempts. Try again later.')
-                    : 'Sign in failed. Check your e-mail address and password.';
+                    : signInResult.unavailable
+                        ? 'Sign-in is unavailable right now. Try again later.'
+                        : 'Sign in failed. Check your e-mail address and password.';
                 errorElement.hidden = false;
             }
         });
