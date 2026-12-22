@@ -355,7 +355,12 @@
                 return null;
             }
 
-            const providers = configuration.Providers || [];
+            // The user's own models are listed there too, as own:<id>; this row is DiGi's alone.
+            const providers = (configuration.Providers || []).filter(function (item) { return !String(item.Name).startsWith('own:'); });
+            if (providers.length === 0) {
+                return null;
+            }
+
             const provider = providers.find(function (item) { return item.Name === configuration.DefaultProviderName; }) || providers[0];
             const own = models().find(function (item) { return item.IsDefault; });
 
