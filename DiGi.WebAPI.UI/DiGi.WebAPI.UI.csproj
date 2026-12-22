@@ -75,6 +75,10 @@
 		<Reference Include="DiGi.GLTF">
 			<HintPath>..\..\DiGi.GLTF\bin\DiGi.GLTF.dll</HintPath>
 		</Reference>
+		<!-- DiGi.User.WebAPI.UI seals the API key of a user's AI model with DiGi.Harness. -->
+		<Reference Include="DiGi.Harness">
+			<HintPath>..\..\DiGi.Harness\bin\DiGi.Harness.dll</HintPath>
+		</Reference>
 		<Reference Include="DiGi.Serilog">
 			<HintPath>..\..\DiGi.Serilog\bin\DiGi.Serilog.dll</HintPath>
 		</Reference>
