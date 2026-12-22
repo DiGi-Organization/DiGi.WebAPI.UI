@@ -55,6 +55,8 @@
                 <img src="~/images/logo.svg" alt="DiGi - main menu" class="gis-header-logo" />
             </a>
             <nav class="gis-nav">
+                @* The node bell, left of Profile (DiGi.User.WebAPI.UI, D62). It renders nothing without a session. *@
+                @await Html.PartialAsync("_NodeBell")
                 @* Session control. Both forms are rendered and one of them hidden, so signing out swaps which is visible
                    rather than building markup in script. It wears the hamburger's own classes - only the width differs. *@
                 <a id="gis-user-login" class="gis-nav-toggle gis-nav-toggle-wide" href="@loginUrl" hidden="@(signedIn ? "hidden" : null)">Log in</a>
