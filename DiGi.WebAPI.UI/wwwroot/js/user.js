@@ -59,6 +59,8 @@ const digiUser = (function () {
         if (login) {
             login.hidden = false;
         }
+
+        document.dispatchEvent(new CustomEvent('digi:signed-out'));
     }
 
     /**
@@ -488,6 +490,36 @@ const digiUser = (function () {
     }
 
     /**
+     * Copies the value of a field, inside the click that asked for it.
+     *
+     * The asynchronous clipboard API is refused when the document is not focused, in an embedded browser or
+     * outside a secure context. Selecting the field alone copies nothing, so the refusal falls back to the
+     * synchronous copy of the selected field.
+     *
+     * @param {HTMLInputElement|HTMLTextAreaElement} field - The field holding the text.
+     * @returns {Promise<boolean>} Whether the text reached the clipboard; when not, the field is left selected.
+     */
+    async function copyFieldText(field) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            try {
+                await navigator.clipboard.writeText(field.value);
+                return true;
+            } catch (error) {
+                // The synchronous copy below.
+            }
+        }
+
+        field.focus();
+        field.select();
+        field.setSelectionRange(0, field.value.length);
+        try {
+            return document.execCommand('copy');
+        } catch (error) {
+            return false;
+        }
+    }
+
+    /**
      * Wires the personal access token section of the settings page: lists the visitor's active tokens, creates
      * one (showing its secret this once), and revokes one.
      *
@@ -653,29 +685,7 @@ const digiUser = (function () {
 
         if (copyButton && secretInput) {
             copyButton.addEventListener('click', async function () {
-                // The asynchronous clipboard API is refused when the document is not focused, in an embedded
-                // browser or outside a secure context. Selecting the field alone copies nothing, so the refusal
-                // falls back to the synchronous copy of the selected field, still inside the click.
-                let copied = false;
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    try {
-                        await navigator.clipboard.writeText(secretInput.value);
-                        copied = true;
-                    } catch (error) {
-                        copied = false;
-                    }
-                }
-
-                if (!copied) {
-                    secretInput.focus();
-                    secretInput.select();
-                    secretInput.setSelectionRange(0, secretInput.value.length);
-                    try {
-                        copied = document.execCommand('copy');
-                    } catch (error) {
-                        copied = false;
-                    }
-                }
+                const copied = await copyFieldText(secretInput);
 
                 copyButton.textContent = copied ? 'Copied' : 'Copy';
                 showStatus(copied
@@ -837,9 +847,3582 @@ const digiUser = (function () {
         keepAlive();
     }
 
+    /* ------------------------------------------------------------------------
+       Nodes tab (DiGi-Organization/DiGi.User.WebAPI.UI#4): the digiUser.setup*
+       functions below render the machines, the jobs, the activity, the bell and
+       the settings of the Nodes tab from this application's own /user/nodes
+       relay routes. Every value, text and verdict comes from the server (D63):
+       the page formats and displays, it never computes a fit or a status of its
+       own. Every value is written with textContent, never innerHTML.
+       ------------------------------------------------------------------------ */
+
+    // The labels of the machine status, keyed by the numbers of the server's NodeStatus (DiGi.Node).
+    // The numbers are stable - values are added, never renumbered - and each text is the server's own
+    // Description value, so the page and the service never disagree about what a machine is doing.
+    const nodeStatusTexts = {
+        0: 'Unknown',
+        1: 'Removed',
+        2: 'Pending',
+        3: 'Update required',
+        4: 'Windows too old',
+        5: 'Sandbox check failed',
+        6: 'Checking connection',
+        7: 'Unavailable, job waiting',
+        8: 'Unavailable',
+        9: 'Paused',
+        10: 'Busy, connection delayed',
+        11: 'Busy',
+        12: 'Available'
+    };
+
+    // The labels of the busy reason (the server's NodeBusyReason Description values), shown with Busy.
+    const nodeBusyReasonTexts = {
+        1: 'full',
+        2: 'another Windows user',
+        3: 'low memory',
+        4: 'user active',
+        5: 'on battery'
+    };
+
+    // The labels of the job status (the server's NodeJobStatus Description values).
+    const nodeJobStatusTexts = {
+        0: 'Unknown',
+        1: 'Queued',
+        2: 'Claimed',
+        3: 'Running',
+        4: 'Cancel requested',
+        5: 'Interrupted',
+        6: 'Awaiting approval',
+        10: 'Succeeded',
+        11: 'Failed',
+        12: 'Canceled',
+        13: 'Expired'
+    };
+
+    // Why a job was last interrupted, or why it ended (the server's NodeJobReason); 0 says nothing.
+    const nodeJobReasonTexts = {
+        1: 'cancelled by you',
+        2: 'cancelled by the machine\u2019s owner',
+        3: 'access to the machine ended',
+        4: 'the machine was removed',
+        5: 'the machine went offline',
+        6: 'Windows was shut down',
+        7: 'the PC went to sleep',
+        8: 'DiGi Node was closed on the machine',
+        9: 'DiGi Node was updated',
+        10: 'another machine finished it',
+        11: 'over the time limit',
+        12: 'the script crashed',
+        13: 'the script failed a check',
+        14: 'memory was needed on the PC',
+        15: 'the PC was in use',
+        16: 'handed back',
+        17: 'the request was denied',
+        18: 'the request was not answered in time',
+        19: 'AI requests are paused',
+        20: 'the account was deleted',
+        21: 'this version of the script is disabled',
+        22: 'cancelled at the machine',
+        23: 'the GPU could not be used',
+        24: 'the output does not match the script',
+        25: 'the output is over the limit',
+        26: 'the storage quota is used up',
+        27: 'stopped by the operator',
+        28: 'the battery ran low',
+        29: 'it waited too long for a machine',
+        30: 'it needed more than its memory limit'
+    };
+
+    // The marks of a fit verdict (the server's NodeFit): fits, below recommended, below a minimum.
+    // The mark and its meaning travel together in the title, so nobody depends on the symbol alone.
+    const nodeFitMarks = {
+        1: { mark: '\u2713', meaning: 'Fits' },
+        2: { mark: '\u26a0', meaning: 'Below recommended' },
+        3: { mark: '\u2717', meaning: 'Below a minimum' }
+    };
+
+    // The names of the event categories, as the events route takes them (the server's NodeEventCategory).
+    const nodeCategoryNames = {
+        1: 'Security',
+        2: 'Decisions',
+        3: 'Jobs',
+        4: 'Interruptions',
+        5: 'Machines',
+        6: 'Sharing',
+        7: 'Info',
+        8: 'Operator'
+    };
+
+    // The labels of the event categories and actors (the server's NodeEventCategory and NodeEventActor).
+    const nodeCategoryTexts = {
+        1: 'Security',
+        2: 'Decisions',
+        3: 'Jobs finished or failed',
+        4: 'Jobs interrupted or moved',
+        5: 'Machines and updates',
+        6: 'Sharing',
+        7: 'Information',
+        8: 'Operator'
+    };
+
+    const nodeActorTexts = {
+        0: 'Unknown',
+        1: 'You',
+        2: 'AI Assistant',
+        3: 'Access token',
+        4: "Machine's owner",
+        5: 'Member',
+        6: 'The machine',
+        7: 'System',
+        8: 'Operator'
+    };
+
+    /**
+     * Accepts a DiGi result whatever shape it arrived in: a single object, or the one element
+     * collection some endpoints wrap one in.
+     *
+     * @param {*} data - The parsed body.
+     * @returns {Object|null} The single object, or null.
+     */
+    function firstItem(data) {
+        return Array.isArray(data) ? (data[0] || null) : data;
+    }
+
+    /**
+     * Reads one relay route, with the shared failure shape of this file.
+     *
+     * The request is aborted after 10 seconds, so a broken link never pins a poll (10 §2.3).
+     *
+     * @param {string} url - The address to read.
+     * @returns {Promise<{ok: boolean, status: number, data: Object|null}>} Whether it answered, the status, and the parsed single object.
+     */
+    async function fetchNodeJson(url) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(function () { controller.abort(); }, 10 * 1000);
+
+        try {
+            const response = await fetchWithAuth(url, { method: 'GET', signal: controller.signal });
+            if (!response.ok) {
+                return { ok: false, status: response.status, data: null };
+            }
+
+            return { ok: true, status: response.status, data: firstItem(await response.json()) };
+        } catch (error) {
+            console.error('Error reading the Nodes tab:', error);
+            return { ok: false, status: 0, data: null };
+        } finally {
+            window.clearTimeout(timer);
+        }
+    }
+
+    /**
+     * Posts one relay write, with the shared failure shape of this file.
+     *
+     * The property names of the body are the wire contract of this application's relay actions -
+     * they must match the UserNode*Parameter classes - and travel as they are named there.
+     *
+     * @param {string} url - The address to post to.
+     * @param {Object} body - The body.
+     * @returns {Promise<{ok: boolean, status: number, data: Object|null}>} Whether it answered, the status, and the parsed single object.
+     */
+    async function postNodeJson(url, body) {
+        try {
+            const response = await fetchWithAuth(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+
+            let data = null;
+            if (response.ok) {
+                try {
+                    data = firstItem(await response.json());
+                } catch (error) {
+                    data = null;
+                }
+            }
+
+            return { ok: response.ok, status: response.status, data: data };
+        } catch (error) {
+            console.error('Error changing the Nodes tab:', error);
+            return { ok: false, status: 0, data: null };
+        }
+    }
+
+    /**
+     * Polls one section the way 10 §2.3 asks: one round at a time, the next one scheduled only when the
+     * previous one finished, nothing while the tab is hidden, and after two failures in a row the section
+     * says "Reconnecting" and backs off to 30 seconds with the last data kept on screen.
+     *
+     * Every read of the section goes through the poll, so an action never starts a second round beside a
+     * running one: refresh() answers when a round that began after the call has finished.
+     *
+     * @param {HTMLElement} section - The section the status line lives in.
+     * @param {number} baseDelayMs - The delay between rounds while things are well.
+     * @param {function(): Promise<number|null>} load - Reads and renders one round; answers the delay for the next one, or null when it failed.
+     * @returns {{start: function, refresh: function}} The poll.
+     */
+    function createNodePoll(section, baseDelayMs, load) {
+        const statusElement = section.querySelector('[data-role="status"]');
+        let timer = null;
+        let statusTimer = null;
+        let running = null;
+        let queued = null;
+        let started = false;
+        let stopped = false;
+        let failures = 0;
+        let updatedAt = 0;
+
+        function showStatus() {
+            if (!statusElement) {
+                return;
+            }
+
+            if (failures < 2) {
+                window.clearInterval(statusTimer);
+                statusTimer = null;
+                statusElement.hidden = true;
+                statusElement.textContent = '';
+                return;
+            }
+
+            // The age of the last good answer grows on screen, so the visitor sees the page is stale
+            // rather than frozen.
+            const seconds = Math.max(1, Math.round((Date.now() - updatedAt) / 1000));
+            statusElement.textContent = updatedAt === 0 ? 'Reconnecting\u2026' : `Reconnecting\u2026 (updated ${seconds} s ago)`;
+            statusElement.hidden = false;
+            if (statusTimer === null) {
+                statusTimer = window.setInterval(showStatus, 1000);
+            }
+        }
+
+        async function round() {
+            let delay = null;
+            try {
+                delay = await load();
+            } catch (error) {
+                console.error('Error polling the Nodes tab:', error);
+                delay = null;
+            }
+
+            if (delay === null) {
+                failures += 1;
+            } else {
+                failures = 0;
+                updatedAt = Date.now();
+            }
+
+            showStatus();
+            return delay;
+        }
+
+        function schedule(delay) {
+            window.clearTimeout(timer);
+            if (!stopped && document.visibilityState === 'visible') {
+                timer = window.setTimeout(run, delay);
+            }
+        }
+
+        function run() {
+            window.clearTimeout(timer);
+            running = round().then(function (delay) {
+                running = null;
+                // Backing off never makes a poll that is already slower than 30 s any faster.
+                schedule(failures >= 2 ? Math.max(30 * 1000, baseDelayMs) : (delay === null ? baseDelayMs : delay));
+            });
+            return running;
+        }
+
+        function refresh() {
+            if (stopped) {
+                return Promise.resolve();
+            }
+
+            started = true;
+            if (!running) {
+                return run();
+            }
+
+            // The running round may have read before the change the caller made: one more follows it.
+            if (!queued) {
+                queued = running.then(function () {
+                    queued = null;
+                    return run();
+                });
+            }
+
+            return queued;
+        }
+
+        function start() {
+            if (!started) {
+                refresh();
+            }
+        }
+
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState !== 'visible') {
+                window.clearTimeout(timer);
+            } else if (started && !running && !stopped) {
+                run();
+            }
+        });
+
+        function stop() {
+            stopped = true;
+            window.clearTimeout(timer);
+        }
+
+        return { start: start, refresh: refresh, stop: stop };
+    }
+
+    /**
+     * Keeps the rows of a list across polls: a row is built once per id and updated in place, and it moves
+     * only when its position changed, so an open panel and the focus survive a round.
+     *
+     * @param {HTMLElement} listElement - The list the rows live in.
+     * @param {function(): {element: HTMLElement, update: function(Object)}} createRow - Builds an empty row.
+     * @returns {{show: function(Object[], function(Object): string)}} The rows.
+     */
+    function createNodeRows(listElement, createRow) {
+        const rows = new Map();
+
+        function show(items, idOf) {
+            const ids = new Set(items.map(idOf));
+            for (const [id, row] of rows) {
+                if (!ids.has(id)) {
+                    row.element.remove();
+                    rows.delete(id);
+                }
+            }
+
+            items.forEach(function (item, index) {
+                const id = idOf(item);
+                let row = rows.get(id);
+                if (!row) {
+                    row = createRow();
+                    rows.set(id, row);
+                }
+
+                row.update(item);
+                if (listElement.children[index] !== row.element) {
+                    listElement.insertBefore(row.element, listElement.children[index] || null);
+                }
+            });
+        }
+
+        return { show: show, get: function (id) { return rows.get(id); } };
+    }
+
+    /**
+     * Builds one button of a list row. It is disabled while its action runs, so it cannot run twice.
+     *
+     * @param {string} text - The label.
+     * @param {function(): Promise<*>} action - What a click does.
+     * @param {string} [className] - Extra classes.
+     * @returns {HTMLButtonElement} The button.
+     */
+    function createNodeButton(text, action, className) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = className ? `gis-button ${className}` : 'gis-button';
+        button.textContent = text;
+        button.addEventListener('click', async function () {
+            button.disabled = true;
+            await action();
+            button.disabled = false;
+        });
+        return button;
+    }
+
+    /**
+     * Builds one element with a class.
+     *
+     * @param {string} tag - The tag name.
+     * @param {string} className - The classes.
+     * @returns {HTMLElement} The element.
+     */
+    function createNodeElement(tag, className) {
+        const element = document.createElement(tag);
+        element.className = className;
+        return element;
+    }
+
+    /**
+     * Formats a memory size the way the machine list reads: "8 GB", "256 GB".
+     *
+     * @param {number|null} memoryMiB - The size in MiB, or null when the machine could not read it.
+     * @returns {string} The formatted size, or "-" for an unread value.
+     */
+    function formatMemory(memoryMiB) {
+        return Number.isFinite(memoryMiB) ? `${Math.round(memoryMiB / 1024)} GB` : '\u2014';
+    }
+
+    /**
+     * Formats a free disk size: "40 GB free", "1.6 TB free".
+     *
+     * @param {number|null} diskGiB - The size in GiB, or null when the machine could not read it.
+     * @returns {string} The formatted size, or "-" for an unread value.
+     */
+    function formatDisk(diskGiB) {
+        if (!Number.isFinite(diskGiB)) {
+            return '\u2014';
+        }
+
+        return diskGiB >= 1024 ? `${(diskGiB / 1024).toFixed(1)} TB free` : `${diskGiB} GB free`;
+    }
+
+    /**
+     * Formats a measured download speed. The wire value is in kilobits per second.
+     *
+     * @param {number|null} downKbps - The speed in kbit/s, or null when the machine could not measure it.
+     * @returns {string} The formatted speed, or "-" for an unread value.
+     */
+    function formatDownload(downKbps) {
+        return Number.isFinite(downKbps)
+            ? `${(downKbps / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} Mbit/s down`
+            : '\u2014';
+    }
+
+    /**
+     * Formats a stored time as the age it has now: "just now", "8 min ago", "3 days ago".
+     *
+     * @param {string|null} value - An ISO instant, or null.
+     * @returns {string} The age, or "-" for a missing time.
+     */
+    function formatAge(value) {
+        const time = value ? Date.parse(value) : NaN;
+        if (Number.isNaN(time)) {
+            return '\u2014';
+        }
+
+        const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
+        if (seconds < 60) {
+            return 'just now';
+        }
+
+        const minutes = Math.round(seconds / 60);
+        if (minutes < 60) {
+            return `${minutes} min ago`;
+        }
+
+        const hours = Math.round(minutes / 60);
+        if (hours < 24) {
+            return `${hours} h ago`;
+        }
+
+        return `${Math.round(hours / 24)} days ago`;
+    }
+
+    // A span of time: "45 s", "6 min", "2 h 5 min", "3 days".
+    function formatDuration(milliseconds) {
+        if (!Number.isFinite(milliseconds) || milliseconds < 0) {
+            return '\u2014';
+        }
+
+        const seconds = Math.round(milliseconds / 1000);
+        if (seconds < 60) {
+            return `${seconds} s`;
+        }
+
+        const minutes = Math.round(seconds / 60);
+        if (minutes < 60) {
+            return `${minutes} min`;
+        }
+
+        const hours = Math.floor(minutes / 60);
+        return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.round(hours / 24)} days`;
+    }
+
+    function formatDateTime(value) {
+        const time = value ? Date.parse(value) : NaN;
+        return Number.isNaN(time) ? '\u2014' : new Date(time).toLocaleString();
+    }
+
+    // The status of a job as a person reads it, the cases of 10 §2.3 spelled out.
+    function nodeJobStatusText(job, machineName) {
+        const total = job.ProgressTotal;
+        const current = job.ProgressCurrent;
+
+        if (job.Status === 5) {
+            const since = Date.parse(job.InterruptedAt || '');
+            return `Waiting for ${machineName} to reconnect${Number.isNaN(since) ? '' : ` (${formatDuration(Date.now() - since)})`}`;
+        }
+
+        if (job.Status === 1) {
+            if (job.Reason === 16) {
+                return 'Handed back. Queued again';
+            }
+
+            return job.CheckpointSeq > 0 && total > 0 && Number.isFinite(current)
+                ? `Queued (resumes from ${Math.round((current / total) * 100)} %)`
+                : 'Queued';
+        }
+
+        if (job.Status === 12 && (job.Reason === 2 || job.Reason === 22)) {
+            return job.Reason === 2 ? 'Cancelled by the machine\u2019s owner' : 'Cancelled at the machine';
+        }
+
+        const status = nodeJobStatusTexts[job.Status] || 'Unknown';
+        const reason = job.Status === 11 || job.Status === 13 ? nodeJobReasonTexts[job.Reason] : '';
+        return reason ? `${status} (${reason})` : status;
+    }
+
+    /**
+     * Makes an identifier for one run request, so a click lost on a slow link never runs twice
+     * (the server answers a repeated requestId with the job it already created).
+     *
+     * @returns {string} A new identifier.
+     */
+    function newNodeRequestId() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (character) {
+            const random = Math.floor(Math.random() * 16);
+            const value = character === 'x' ? random : (random & 0x3) | 0x8;
+            return value.toString(16);
+        });
+    }
+
+    /**
+     * The name a machine goes by: the display name its owner gave it, or its Windows name.
+     *
+     * @param {Object} machine - The node.
+     * @returns {string} The name.
+     */
+    function nodeDisplayName(machine) {
+        return (machine.DisplayName || '').trim() || (machine.MachineName || '').trim() || 'Machine';
+    }
+
+    /**
+     * The status text of a machine (10 §2.1): the server's derived status, with what it holds or why it
+     * takes nothing more.
+     *
+     * @param {Object} overview - The row of the machine list.
+     * @returns {string} The text.
+     */
+    function nodeStatusText(overview) {
+        const machine = overview.Node || {};
+        const count = overview.RunningJobCount;
+        const jobs = count > 0 ? `${count} ${count === 1 ? 'job' : 'jobs'}` : '';
+
+        switch (overview.Status) {
+            case 7:
+                return `Unavailable \u00b7 job waiting (${formatAge(machine.LastSeenAt).replace(/ ago$/, '')})`;
+            case 10:
+                return 'Busy \u00b7 connection delayed';
+            case 11: {
+                const detail = nodeBusyReasonTexts[machine.BusyReason] || jobs;
+                return detail ? `Busy \u00b7 ${detail}` : 'Busy';
+            }
+
+            case 12:
+                return jobs ? `Available \u00b7 ${jobs}` : 'Available';
+            default:
+                return nodeStatusTexts[overview.Status] || 'Unknown';
+        }
+    }
+
+    /**
+     * The benchmark the speed bars are drawn against: the fastest multi-thread score of the newest
+     * benchmark version among the machines. A score of an older version is not comparable and gets no bar.
+     *
+     * @param {Object[]} overviews - The machine list.
+     * @returns {{version: number, multiThread: number}|null} The reference, or null when nothing is measured.
+     */
+    function nodeBenchmarkReference(overviews) {
+        let reference = null;
+        for (const overview of overviews) {
+            const benchmark = (((overview.Node || {}).Specification) || {}).Benchmark;
+            if (!benchmark || !Number.isFinite(benchmark.MultiThread)) {
+                continue;
+            }
+
+            const version = benchmark.Version || 0;
+            if (!reference || version > reference.version) {
+                reference = { version: version, multiThread: benchmark.MultiThread };
+            } else if (version === reference.version && benchmark.MultiThread > reference.multiThread) {
+                reference.multiThread = benchmark.MultiThread;
+            }
+        }
+
+        return reference;
+    }
+
+    // Set by setupNodes: the machine list is then read once for the page and announced as 'digi:nodes', so the
+    // run form and the job names follow it instead of reading it beside it.
+    let nodeListAnnounced = false;
+
+    /**
+     * Wires the Machines section of the Nodes tab: one row per machine with its status, specification line,
+     * load bar (D108) and reserved budget, the row menu with Set as default (D58), the delete button, the
+     * details panel with Can run, and the banners for what stays wrong until it is resolved. Polls the
+     * machine list every 10 seconds.
+     *
+     * The section supplies the hooks; the rows are built here. Expected hooks inside sectionId:
+     * [data-role="list"] (the rows), [data-role="empty"] (shown when there is no machine yet) and
+     * [data-role="status"] (the "Reconnecting" line). Anywhere on the page: [data-role="banners"]
+     * (optional). All fit verdicts come from the server (GET user/nodes/fit?nodeId=) and are never
+     * computed here (D63).
+     *
+     * @param {string} sectionId - The id of the element holding the machine list.
+     */
+    function setupNodes(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const listElement = section.querySelector('[data-role="list"]');
+        const emptyElement = section.querySelector('[data-role="empty"]');
+        const bannersElement = document.querySelector('[data-role="banners"]');
+        if (!listElement) {
+            return;
+        }
+
+        nodeListAnnounced = true;
+
+        // Another section removed a machine: the list is read again.
+        document.addEventListener('digi:nodes-changed', function () { poll.refresh(); });
+
+        const rows = createNodeRows(listElement, createMachineRow);
+        const banners = bannersElement ? createNodeRows(bannersElement, createBanner) : null;
+        const poll = createNodePoll(section, 10 * 1000, load);
+        let benchmarkReference = null;
+
+        function idOf(overview) {
+            return (overview.Node || {}).Id || '';
+        }
+
+        async function load() {
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes`);
+            if (!result.ok) {
+                return null;
+            }
+
+            const overviews = (result.data && result.data.NodeOverviews) || [];
+            benchmarkReference = nodeBenchmarkReference(overviews);
+            rows.show(overviews, idOf);
+            document.dispatchEvent(new CustomEvent('digi:nodes', { detail: overviews }));
+
+            if (banners) {
+                // Update required (3) and Sandbox check failed (5): no job runs there until it is resolved.
+                banners.show(overviews.filter(function (overview) { return overview.Status === 3 || overview.Status === 5; }), idOf);
+            }
+
+            if (emptyElement) {
+                emptyElement.hidden = overviews.length > 0;
+            }
+
+            return 10 * 1000;
+        }
+
+        // The buttons read the machine as the last round left it, never as it was when the row was built.
+        async function write(route, body) {
+            const result = await postNodeJson(`${baseUrl()}${route}`, body);
+            if (result.ok) {
+                await poll.refresh();
+            } else if (result.status === 401) {
+                signInAgain();
+            }
+        }
+
+        async function remove(machine) {
+            if (window.confirm(`Remove '${nodeDisplayName(machine)}'? It will stop running jobs immediately and must be connected again to come back.`)) {
+                await write('/user/nodes/remove', { Id: machine.Id });
+            }
+        }
+
+        function createBanner() {
+            let overview = {};
+            let machine = {};
+
+            const banner = createNodeElement('div', 'digi-node-banner');
+            const text = document.createElement('span');
+            const download = createNodeElement('a', 'gis-button');
+            download.href = `${baseUrl()}/settings/nodes/download`;
+            download.textContent = 'Download';
+            const details = createNodeButton('Details', async function () {
+                const row = rows.get(idOf(overview));
+                if (row) {
+                    row.open();
+                }
+            });
+            const removeButton = createNodeButton('Remove', function () { return remove(machine); });
+            banner.append(text, download, details, removeButton);
+
+            function update(value) {
+                overview = value;
+                machine = value.Node || {};
+
+                const updateRequired = overview.Status === 3;
+                const message = updateRequired
+                    ? `${nodeDisplayName(machine)} needs a newer DiGi Node. It runs no jobs until it is updated.`
+                    : `${nodeDisplayName(machine)} failed its security check and runs no jobs. Restart DiGi Node, or reinstall it.`;
+
+                // Written only when it changed: the banners are a live region.
+                if (text.textContent !== message) {
+                    text.textContent = message;
+                }
+
+                download.hidden = !updateRequired;
+                details.hidden = updateRequired;
+            }
+
+            return { element: banner, update: update };
+        }
+
+        function createMachineRow() {
+            let overview = {};
+            let machine = {};
+
+            const row = createNodeElement('div', 'digi-node-row');
+            const head = createNodeElement('div', 'digi-node-row-head');
+            const dot = createNodeElement('span', 'digi-node-dot');
+            dot.setAttribute('aria-hidden', 'true');
+            const name = createNodeElement('span', 'digi-node-name');
+            const version = createNodeElement('span', 'digi-node-version');
+            const status = createNodeElement('span', 'digi-node-status');
+            const seen = createNodeElement('span', 'digi-node-seen');
+            const badge = createNodeElement('span', 'digi-node-default');
+            badge.textContent = 'Default';
+
+            // The row menu: a disclosure, so it opens and closes by keyboard without a script of its own.
+            const menu = createNodeElement('details', 'digi-node-menu');
+            const menuSummary = createNodeElement('summary', 'digi-node-icon');
+            menuSummary.textContent = '\u22ef';
+            const menuPanel = createNodeElement('div', 'digi-node-menu-panel');
+            const defaultButton = createNodeButton('Set as default', function () {
+                menu.open = false;
+                return write('/user/nodes/default', { Id: machine.Id, IsDefault: !overview.IsDefault });
+            });
+            const hint = createNodeElement('p', 'digi-node-menu-hint');
+            hint.textContent = "Jobs for 'any machine' run here when it is available.";
+            menuPanel.append(defaultButton, hint);
+            menu.append(menuSummary, menuPanel);
+
+            const removeButton = createNodeElement('button', 'digi-node-icon digi-node-delete');
+            removeButton.type = 'button';
+            removeButton.textContent = '\ud83d\uddd1';
+            removeButton.addEventListener('click', async function () {
+                removeButton.disabled = true;
+                await remove(machine);
+                removeButton.disabled = false;
+            });
+
+            const actions = createNodeElement('span', 'digi-node-row-actions');
+            actions.append(menu, removeButton);
+            head.append(dot, name, version, status, seen, badge, actions);
+
+            const specLine = createNodeElement('div', 'digi-node-spec');
+            const specFull = createNodeElement('span', 'digi-node-spec-full');
+            const specShort = createNodeElement('span', 'digi-node-spec-short');
+            const onBattery = createNodeElement('span', 'digi-node-on-battery');
+            onBattery.textContent = '\ud83d\udd0b on battery';
+            const asOf = createNodeElement('span', 'digi-node-as-of');
+            const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
+            toggle.type = 'button';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = '\u25be';
+            specLine.append(specFull, specShort, onBattery, asOf, toggle);
+
+            const loadLine = createNodeElement('div', 'digi-node-load-line');
+            const bar = loadBar();
+            const reserved = createNodeElement('span', 'digi-node-reserved');
+            loadLine.append(bar.element, reserved);
+
+            const detailsPanel = createNodeElement('div', 'digi-node-details');
+            detailsPanel.hidden = true;
+            const facts = document.createElement('div');
+            const canRunTitle = createNodeElement('div', 'digi-node-detail-label');
+            canRunTitle.textContent = 'Can run';
+            const canRunList = createNodeElement('div', 'digi-node-canrun');
+            detailsPanel.append(facts, canRunTitle, canRunList);
+
+            let canRunLoaded = false;
+            async function show(open) {
+                detailsPanel.hidden = !open;
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                toggle.textContent = open ? '\u25b4' : '\u25be';
+                if (!open) {
+                    return;
+                }
+
+                fillDetails(facts, machine);
+                if (!canRunLoaded) {
+                    canRunLoaded = true;
+                    await fillCanRun(canRunList, machine);
+                }
+            }
+
+            toggle.addEventListener('click', function () { show(detailsPanel.hidden); });
+
+            row.append(head, specLine, loadLine, detailsPanel);
+
+            function update(value) {
+                overview = value;
+                machine = value.Node || {};
+                row.setAttribute('data-node-id', machine.Id || '');
+
+                // The display name, with the Windows name in brackets when the two differ.
+                const displayName = (machine.DisplayName || '').trim();
+                const machineName = (machine.MachineName || '').trim();
+                name.textContent = displayName && machineName && machineName !== displayName
+                    ? `${displayName} (${machineName})`
+                    : nodeDisplayName(machine);
+
+                version.textContent = machine.AppVersion || '\u2014';
+                dot.setAttribute('data-status', String(overview.Status));
+                status.textContent = nodeStatusText(overview);
+                seen.textContent = formatAge(machine.LastSeenAt);
+                badge.hidden = !overview.IsDefault;
+                defaultButton.textContent = overview.IsDefault ? 'Remove default' : 'Set as default';
+                menuSummary.setAttribute('aria-label', `Actions for ${nodeDisplayName(machine)}`);
+                removeButton.setAttribute('aria-label', `Remove ${nodeDisplayName(machine)}`);
+                removeButton.title = `Remove ${nodeDisplayName(machine)}`;
+                toggle.setAttribute('aria-label', `Details of ${nodeDisplayName(machine)}`);
+
+                const specification = machine.Specification;
+                specFull.textContent = specification ? specificationLine(specification) : 'Specification not reported yet';
+                specShort.textContent = specification ? shortSpecificationLine(specification) : 'Specification not reported yet';
+                onBattery.hidden = !(specification && specification.HasBattery && machine.OnBattery);
+
+                // A machine that is off (7, 8) keeps what it reported last, and says how old that is.
+                asOf.hidden = !(specification && (overview.Status === 7 || overview.Status === 8));
+                asOf.textContent = asOf.hidden ? '' : `as of ${formatAge(machine.LastSeenAt)}`;
+
+                // A member of a shared machine sees no load bar (10 §2.1).
+                bar.element.hidden = overview.Role === 2;
+                bar.update(overview, machine);
+                updateReserved(reserved, overview, machine);
+
+                if (!detailsPanel.hidden) {
+                    fillDetails(facts, machine);
+                }
+            }
+
+            function open() {
+                show(true);
+                row.scrollIntoView({ block: 'nearest' });
+                toggle.focus();
+            }
+
+            return { element: row, update: update, open: open };
+        }
+
+        function updateReserved(element, overview, machine) {
+            const threads = overview.ReservedThreads;
+            const memoryMiB = overview.ReservedMemoryMiB;
+            element.hidden = !(threads > 0 || memoryMiB > 0);
+            if (element.hidden) {
+                element.textContent = '';
+                return;
+            }
+
+            // What DiGi jobs may use, against the budget of the tray; the load bar is what all programs use now.
+            const budget = machine.Budget || {};
+            const gigabytes = function (value) { return Math.round((value || 0) / 1024); };
+            element.textContent = Number.isFinite(budget.Threads) && Number.isFinite(budget.MemoryMiB)
+                ? `Reserved ${threads || 0} of ${budget.Threads} threads \u00b7 ${gigabytes(memoryMiB)} of ${gigabytes(budget.MemoryMiB)} GB`
+                : `Reserved ${threads || 0} threads \u00b7 ${gigabytes(memoryMiB)} GB`;
+        }
+
+        function specificationLine(specification) {
+            const cpu = specification.Cpu;
+            const gpus = specification.Gpus || [];
+            const parts = [
+                cpu && cpu.Model ? cpu.Model : '\u2014',
+                cpu && Number.isFinite(cpu.PhysicalCores) && Number.isFinite(cpu.LogicalProcessors)
+                    ? `${cpu.PhysicalCores}C/${cpu.LogicalProcessors}T`
+                    : '\u2014',
+                formatMemory(specification.MemoryMiB),
+                gpus.length > 0
+                    ? gpus.map(function (gpu) {
+                        return `${gpu.Name || '\u2014'}${Number.isFinite(gpu.DedicatedMemoryMiB) ? ` ${formatMemory(gpu.DedicatedMemoryMiB)}` : ''}`;
+                    }).join(', ')
+                    : 'no GPU',
+                formatDisk(specification.FreeDiskGiB)
+            ];
+
+            if (specification.HasBattery) {
+                parts.push('\ud83d\udd0b');
+            }
+
+            return parts.join(' \u00b7 ');
+        }
+
+        // The phone's line: "16C · 64 GB · GPU".
+        function shortSpecificationLine(specification) {
+            const cpu = specification.Cpu;
+            return [
+                cpu && Number.isFinite(cpu.PhysicalCores) ? `${cpu.PhysicalCores}C` : '\u2014',
+                formatMemory(specification.MemoryMiB),
+                (specification.Gpus || []).length > 0 ? 'GPU' : 'no GPU'
+            ].join(' \u00b7 ');
+        }
+
+        function loadBar() {
+            const wrap = createNodeElement('div', 'digi-node-load');
+            const label = createNodeElement('span', 'digi-node-load-label');
+            label.textContent = 'Load';
+
+            // The bar is a meter with the same text as its tooltip and its number, so nobody has to
+            // depend on the colour (10 §2.1). A red bar is not an error.
+            const bar = createNodeElement('div', 'digi-load-bar');
+            bar.setAttribute('role', 'meter');
+            bar.setAttribute('aria-valuemin', '0');
+            bar.setAttribute('aria-valuemax', '100');
+
+            const fill = createNodeElement('div', 'digi-load-fill');
+            bar.appendChild(fill);
+
+            const number = createNodeElement('span', 'digi-node-load-number');
+            wrap.append(label, bar, number);
+
+            function update(overview, machine) {
+                const percent = machine.CpuPercent;
+                if (Number.isFinite(percent)) {
+                    const meaning = `Processor ${percent} % busy, all programs together`;
+                    bar.setAttribute('aria-valuenow', String(percent));
+                    bar.setAttribute('aria-label', meaning);
+                    bar.title = meaning;
+                    fill.style.width = `${percent}%`;
+
+                    // The level is the server's (its NodeLoadLevel); the thresholds of D108 (green below
+                    // 60 %, amber from 60 %, red from 85 %) are only the fallback for a server that sent
+                    // no level with the number.
+                    let level = { 1: 'low', 2: 'elevated', 3: 'high' }[overview.LoadLevel];
+                    if (!level) {
+                        level = percent < 60 ? 'low' : (percent < 85 ? 'elevated' : 'high');
+                    }
+
+                    fill.setAttribute('data-level', level);
+                    number.textContent = `${percent} %`;
+                } else {
+                    // Without a current value (a machine that is off) the bar stays empty and shows "-".
+                    const meaning = 'Processor load unknown';
+                    bar.removeAttribute('aria-valuenow');
+                    bar.setAttribute('aria-label', meaning);
+                    bar.title = meaning;
+                    fill.style.width = '0';
+                    number.textContent = '\u2014';
+                }
+            }
+
+            return { element: wrap, update: update };
+        }
+
+        function fillDetails(factsElement, machine) {
+            const specification = machine.Specification || {};
+            const cpu = specification.Cpu;
+            const benchmark = specification.Benchmark;
+            const budget = machine.Budget;
+
+            factsElement.textContent = '';
+
+            function detail(label, content) {
+                const line = createNodeElement('div', 'digi-node-detail');
+                const labelElement = createNodeElement('span', 'digi-node-detail-label');
+                labelElement.textContent = label;
+                const valueElement = createNodeElement('span', 'digi-node-detail-value');
+                valueElement.append(content);
+                line.append(labelElement, valueElement);
+                factsElement.appendChild(line);
+                return valueElement;
+            }
+
+            detail('Processor', cpu
+                ? `${cpu.Model || '\u2014'}${Number.isFinite(cpu.BaseClockMHz) ? `, ${(cpu.BaseClockMHz / 1000).toFixed(1)} GHz` : ''}${Number.isFinite(cpu.PhysicalCores) ? ` \u00b7 ${cpu.PhysicalCores} cores / ${cpu.LogicalProcessors} threads` : ''}`
+                : '\u2014');
+            detail('Memory', formatMemory(specification.MemoryMiB));
+            detail('Graphics', (specification.Gpus || []).map(function (gpu) {
+                return `${gpu.Name || '\u2014'}${Number.isFinite(gpu.DedicatedMemoryMiB) ? ` \u00b7 ${formatMemory(gpu.DedicatedMemoryMiB)}` : ''}${gpu.Direct3D12 ? ' \u00b7 DirectX 12' : ''}`;
+            }).join(', ') || (specification.Gpus ? 'no GPU' : '\u2014'));
+            detail('Disk', Number.isFinite(specification.FreeDiskGiB) ? `${formatDisk(specification.FreeDiskGiB)} (cache and job folders)` : '\u2014');
+            detail('System', [
+                specification.OsVersion,
+                specification.DotNetRuntime,
+                specification.HasBattery === true ? 'Laptop' : (specification.HasBattery === false ? 'Desktop' : null)
+            ].filter(Boolean).join(' \u00b7 ') || '\u2014');
+
+            const speed = detail('Speed', benchmark && Number.isFinite(benchmark.MultiThread)
+                ? `${benchmark.MultiThread.toLocaleString()} multi-thread \u00b7 ${(benchmark.SingleThread || 0).toLocaleString()} single-thread (measured ${formatAge(benchmark.MeasuredAt)})`
+                : '\u2014');
+
+            // Against the fastest of the same benchmark version only: another version measures differently.
+            if (benchmark && benchmarkReference && (benchmark.Version || 0) === benchmarkReference.version && benchmarkReference.multiThread > 0) {
+                const percent = Math.round((benchmark.MultiThread / benchmarkReference.multiThread) * 100);
+                const comparison = createNodeElement('span', 'digi-node-speed');
+                const speedBar = createNodeElement('span', 'digi-load-bar');
+                speedBar.setAttribute('aria-hidden', 'true');
+                const speedFill = createNodeElement('span', 'digi-load-fill');
+                speedFill.setAttribute('data-level', 'speed');
+                speedFill.style.width = `${percent}%`;
+                speedBar.appendChild(speedFill);
+                const speedText = document.createElement('span');
+                speedText.textContent = percent >= 100 ? 'fastest of your machines' : `${percent} % of your fastest machine`;
+                comparison.append(speedBar, speedText);
+                speed.appendChild(comparison);
+            }
+
+            const memoryUsed = Number.isFinite(machine.AvailableMemoryMiB) && Number.isFinite(specification.MemoryMiB) && specification.MemoryMiB > 0
+                ? Math.round((1 - machine.AvailableMemoryMiB / specification.MemoryMiB) * 100)
+                : null;
+            detail('Load now', `${Number.isFinite(machine.CpuPercent) ? `Processor ${machine.CpuPercent} %` : '\u2014'}${memoryUsed === null ? '' : ` \u00b7 memory ${memoryUsed} % in use`}`);
+            detail('Connection', Number.isFinite(machine.DownKbps) || Number.isFinite(machine.RttMs)
+                ? `${formatDownload(machine.DownKbps)} \u00b7 ${Number.isFinite(machine.RttMs) ? `${machine.RttMs} ms` : '\u2014'}`
+                : '\u2014');
+            detail('DiGi Node', [
+                Number.isFinite(machine.MaxCpuPercent)
+                    ? `Max CPU ${machine.MaxCpuPercent} %${budget && Number.isFinite(budget.Threads) && cpu && Number.isFinite(cpu.LogicalProcessors) ? ` (${budget.Threads} of ${cpu.LogicalProcessors} threads)` : ''}`
+                    : null,
+                budget && budget.MaxConcurrentJobs > 0 ? `Max ${budget.MaxConcurrentJobs} concurrent jobs` : null,
+                `Sandbox ${machine.SandboxOk === true ? 'OK' : (machine.SandboxOk === false ? 'check failed' : 'unknown')}`
+            ].filter(Boolean).join(' \u00b7 '));
+            detail('Paired', machine.CreatedAt ? new Date(machine.CreatedAt).toLocaleDateString() : '\u2014');
+
+            const rename = createNodeElement('p', 'digi-node-menu-hint');
+            rename.textContent = 'Rename it in DiGi Node on that machine.';
+            factsElement.appendChild(rename);
+        }
+
+        async function fillCanRun(canRunList, machine) {
+            canRunList.textContent = 'Loading.';
+
+            // The verdicts are the server's: a mark per script with the server's own reason
+            // ("below recommended: 32 GB memory"), never recomputed in the browser (D63).
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/fit?nodeId=${encodeURIComponent(machine.Id)}`);
+            canRunList.textContent = '';
+
+            if (!result.ok || !result.data) {
+                canRunList.textContent = 'The verdicts could not be loaded.';
+                return;
+            }
+
+            const fits = result.data.NodePackageFits || [];
+            if (fits.length === 0) {
+                canRunList.textContent = 'No script to run yet.';
+                return;
+            }
+
+            for (const fit of fits) {
+                const verdict = fit.Fit || {};
+                const mark = nodeFitMarks[verdict.NodeFit] || { mark: '?', meaning: 'Unknown' };
+                const reasons = (verdict.NodeFitItems || []).map(function (item) { return item.Message; }).filter(Boolean);
+
+                const line = createNodeElement('div', 'digi-node-canrun-row');
+                line.title = reasons.length > 0 ? reasons.join('; ') : mark.meaning;
+
+                const markElement = createNodeElement('span', 'digi-node-canrun-mark');
+                markElement.setAttribute('data-fit', String(verdict.NodeFit));
+                markElement.setAttribute('role', 'img');
+                markElement.setAttribute('aria-label', mark.meaning);
+                markElement.textContent = mark.mark;
+
+                const runnable = (verdict.NodeFit === 1 || verdict.NodeFit === 2) && !!document.querySelector('[data-role="run-script"]');
+                const text = runnable ? createNodeElement('button', 'digi-node-canrun-run') : document.createElement('span');
+                text.textContent = `${fit.Name || 'Script'}${fit.Version ? ` ${fit.Version}` : ''}${reasons.length > 0 ? ` \u2014 ${reasons.join('; ')}` : ''}`;
+                if (runnable) {
+                    text.type = 'button';
+                    text.addEventListener('click', function () {
+                        document.dispatchEvent(new CustomEvent('digi:node-run', { detail: { packageId: fit.PackageId, nodeId: machine.Id } }));
+                    });
+                }
+
+                line.append(markElement, text);
+                canRunList.appendChild(line);
+            }
+        }
+
+        function signInAgain() {
+            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        }
+
+        // An open row menu closes on a click outside it and on Escape.
+        function closeMenus(except) {
+            for (const menu of listElement.querySelectorAll('.digi-node-menu[open]')) {
+                if (menu !== except) {
+                    menu.open = false;
+                }
+            }
+        }
+
+        document.addEventListener('click', function (event) {
+            closeMenus(event.target.closest ? event.target.closest('.digi-node-menu') : null);
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                closeMenus(null);
+            }
+        });
+
+        poll.start();
+    }
+
+    /**
+     * Wires the pairing page - /settings/nodes/pair?code=, opened by the tray: looks the code up,
+     * shows the requesting machine ("Is this your machine?"), and approves it on Connect.
+     *
+     * The code leaves the address bar and the browser history at once (history.replaceState): it is
+     * single-use and lives 10 minutes, but it is still a secret the page must not keep. The server
+     * answers this page with Referrer-Policy: no-referer and Cache-Control: no-store
+     * (UserController.SettingsNodesPair), and this script loads nothing from any other host.
+     *
+     * Expected hooks: [data-role="pairing"] (the block), [data-role="pairing-machine"],
+     * [data-role="pairing-error"], [data-role="pairing-confirm"] (the question, shown once a code was
+     * found), [data-role="pairing-name"] (optional display name), [data-role="pairing-replace"] (optional
+     * select of the account's machines to replace, D118), [data-role="pairing-connect"] and
+     * [data-role="pairing-cancel"]. Without a code in the address, [data-role="pairing-code"] is wired as
+     * the code field, inside [data-role="pairing-code-field"]. [data-role="pairing-open"] (optional)
+     * shows the block, for "Connect a machine".
+     */
+    function setupNodePairing() {
+        const machineElement = document.querySelector('[data-role="pairing-machine"]');
+        const errorElement = document.querySelector('[data-role="pairing-error"]');
+        const nameInput = document.querySelector('[data-role="pairing-name"]');
+        const replaceSelect = document.querySelector('[data-role="pairing-replace"]');
+        const connectButton = document.querySelector('[data-role="pairing-connect"]');
+        const cancelButton = document.querySelector('[data-role="pairing-cancel"]');
+        const codeInput = document.querySelector('[data-role="pairing-code"]');
+        const codeField = document.querySelector('[data-role="pairing-code-field"]');
+        const blockElement = document.querySelector('[data-role="pairing"]');
+        const confirmElement = document.querySelector('[data-role="pairing-confirm"]');
+        const openButton = document.querySelector('[data-role="pairing-open"]');
+
+        function showConfirm(visible) {
+            if (confirmElement) {
+                confirmElement.hidden = !visible;
+            }
+        }
+
+        function showError(text) {
+            if (errorElement) {
+                errorElement.textContent = text;
+                errorElement.hidden = !text;
+            }
+        }
+
+        let code = new URLSearchParams(window.location.search).get('code') || '';
+
+        // The code is out of the address bar and out of the history at once - reloading cannot
+        // repeat the lookup and Back does not bring the address back.
+        if (code) {
+            history.replaceState(null, '', window.location.pathname + window.location.hash);
+        }
+
+        async function lookup(value) {
+            showError('');
+            showConfirm(false);
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/pairing?code=${encodeURIComponent(value)}`);
+            if (!result.ok || !result.data) {
+                if (machineElement) {
+                    machineElement.textContent = '';
+                }
+
+                showError(result.status === 404
+                    ? 'There is no such pairing. It may have been used or expired - open DiGi Node on the machine again.'
+                    : 'The pairing could not be loaded. Try again later.');
+                return;
+            }
+
+            if (machineElement) {
+                // The server sends the text to show: machine name, operating system, country.
+                machineElement.textContent = `${result.data.MachineName || 'Machine'} \u00b7 ${result.data.OsVersion || '\u2014'} \u00b7 ${result.data.Country || '\u2014'}`;
+            }
+
+            showConfirm(true);
+        }
+
+        async function approve() {
+            showError('');
+
+            if (connectButton) {
+                connectButton.disabled = true;
+            }
+
+            // The wire names of the upstream's NodePairingApproveRequest: UserCode, Name, ReplaceNodeId.
+            const body = { UserCode: code };
+            if (nameInput && nameInput.value.trim()) {
+                body.Name = nameInput.value.trim();
+            }
+
+            if (replaceSelect && replaceSelect.value) {
+                body.ReplaceNodeId = replaceSelect.value;
+            }
+
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/pairing/approve`, body);
+
+            if (connectButton) {
+                connectButton.disabled = false;
+            }
+
+            if (result.ok) {
+                if (machineElement) {
+                    machineElement.textContent = 'Connected. The machine appears in the list within a few seconds.';
+                }
+
+                showConfirm(false);
+
+                return;
+            }
+
+            showError(result.status === 403 ? 'Sign in with your password to connect a machine.'
+                : result.status === 404 ? 'There is no such pairing. It may have been used or expired.'
+                    : result.status === 409 ? 'There is no room for another machine on this account.'
+                        : result.status === 429 ? 'Too many attempts. Try again later.'
+                            : 'The machine could not be connected. Try again later.');
+        }
+
+        if (connectButton) {
+            connectButton.addEventListener('click', function (event) {
+                event.preventDefault();
+                approve();
+            });
+        }
+
+        if (cancelButton) {
+            cancelButton.addEventListener('click', function (event) {
+                event.preventDefault();
+                window.location.assign(`${baseUrl()}/settings/nodes`);
+            });
+        }
+
+        // The replace picker is optional (D118): filled once from the machine list, when the block is used.
+        let replaceFilled = false;
+        function fillReplace() {
+            if (!replaceSelect || replaceFilled) {
+                return;
+            }
+
+            replaceFilled = true;
+            fetchNodeJson(`${baseUrl()}/user/nodes`).then(function (result) {
+                const overviews = (result.data && result.data.NodeOverviews) || [];
+                for (const overview of overviews) {
+                    const machine = overview.Node || {};
+                    replaceSelect.appendChild(new Option(nodeDisplayName(machine), machine.Id || ''));
+                }
+            });
+        }
+
+        if (openButton && blockElement) {
+            openButton.addEventListener('click', function () {
+                blockElement.hidden = false;
+                fillReplace();
+                if (codeInput) {
+                    codeInput.focus();
+                }
+            });
+        }
+
+        if (code) {
+            if (codeField) {
+                codeField.hidden = true;
+            }
+
+            fillReplace();
+            lookup(code);
+            return;
+        }
+
+        if (codeInput) {
+            codeInput.addEventListener('change', function () {
+                code = (codeInput.value || '').trim();
+                if (code) {
+                    lookup(code);
+                }
+            });
+        } else {
+            showError('This link has no pairing code.');
+        }
+    }
+
+    /**
+     * Disables a button and says why: on hover, and as visible text, because a phone has no hover.
+     *
+     * @param {HTMLButtonElement} button - The button.
+     * @param {HTMLElement|null} reasonElement - Where the reason is written.
+     * @param {string} reason - Why the button is unavailable; empty enables it.
+     */
+    function setNodeDisabledReason(button, reasonElement, reason) {
+        button.disabled = !!reason;
+        button.title = reason;
+        if (reasonElement && reasonElement.textContent !== reason) {
+            reasonElement.textContent = reason;
+        }
+
+        if (reasonElement) {
+            reasonElement.hidden = !reason;
+        }
+    }
+
+    // The single type of a parameter schema; "null" beside it only says the value may be left out.
+    function nodeParameterType(schema) {
+        const types = [].concat(schema.type || []).filter(function (type) { return type !== 'null'; });
+        return types.length === 1 ? types[0] : null;
+    }
+
+    // Keywords the form cannot turn into a field; a schema that uses one is typed as JSON instead.
+    const nodeUnsupportedKeywords = ['$ref', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'patternProperties', 'dependentRequired', 'dependentSchemas'];
+
+    /**
+     * Reads a script's parameter schema (the manifest's ParametersJson) into the fields of the run form:
+     * integer, number, string, boolean, enum, array of integers, and the county picker for
+     * "format": "digi-county-id" (10 §2.2).
+     *
+     * @param {string|null} parametersJson - The schema as text.
+     * @returns {Object[]|null} The fields, or null when the form cannot show this schema.
+     */
+    function nodeParameterFields(parametersJson) {
+        if (!parametersJson || !parametersJson.trim()) {
+            return [];
+        }
+
+        let schema = null;
+        try {
+            schema = JSON.parse(parametersJson);
+        } catch (error) {
+            return null;
+        }
+
+        const unsupported = function (value) {
+            return !value || typeof value !== 'object' || nodeUnsupportedKeywords.some(function (keyword) { return keyword in value; });
+        };
+
+        if (unsupported(schema) || (schema.type !== undefined && nodeParameterType(schema) !== 'object')) {
+            return null;
+        }
+
+        const required = new Set(schema.required || []);
+        const fields = [];
+
+        for (const [name, property] of Object.entries(schema.properties || {})) {
+            if (unsupported(property)) {
+                return null;
+            }
+
+            const field = { name: name, required: required.has(name), label: property.title || name, hint: property.description || '', schema: property, kind: null };
+            const type = nodeParameterType(property);
+
+            if (Array.isArray(property.enum)) {
+                if (property.enum.every(function (value) { return typeof value === 'string' || typeof value === 'number'; })) {
+                    field.kind = 'enum';
+                }
+            } else if (type === 'integer' || type === 'number' || type === 'boolean') {
+                field.kind = type;
+            } else if (type === 'string' && property.format !== 'digi-county-id') {
+                field.kind = 'string';
+            } else if (type === 'array' && !unsupported(property.items) && nodeParameterType(property.items) === 'integer' && !property.items.enum) {
+                field.kind = property.format === 'digi-county-id' || property.items.format === 'digi-county-id' ? 'counties' : 'integers';
+            }
+
+            if (!field.kind) {
+                return null;
+            }
+
+            fields.push(field);
+        }
+
+        const names = new Set(fields.map(function (field) { return field.name; }));
+        return Array.from(required).every(function (name) { return names.has(name); }) ? fields : null;
+    }
+
+    // The range messages read as the service's own (Query.ParameterErrors).
+    function nodeRangeError(label, number, schema) {
+        if (Number.isFinite(schema.minimum) && number < schema.minimum) {
+            return `${label} must be at least ${schema.minimum}.`;
+        }
+
+        if (Number.isFinite(schema.maximum) && number > schema.maximum) {
+            return `${label} must be at most ${schema.maximum}.`;
+        }
+
+        if (Number.isFinite(schema.exclusiveMinimum) && number <= schema.exclusiveMinimum) {
+            return `${label} must be more than ${schema.exclusiveMinimum}.`;
+        }
+
+        return Number.isFinite(schema.exclusiveMaximum) && number >= schema.exclusiveMaximum
+            ? `${label} must be less than ${schema.exclusiveMaximum}.`
+            : '';
+    }
+
+    function nodeItemsError(label, count, schema) {
+        if (Number.isFinite(schema.minItems) && count < schema.minItems) {
+            return `${label} must have at least ${schema.minItems} items.`;
+        }
+
+        return Number.isFinite(schema.maxItems) && count > schema.maxItems ? `${label} must have at most ${schema.maxItems} items.` : '';
+    }
+
+    /**
+     * Searches the counties by name. Every part of a county has its own identifier, so the parts are
+     * gathered under the county's code and choosing it takes all of them.
+     *
+     * @param {string} text - A part of the name, three characters or more.
+     * @returns {Promise<{code: string, name: string, ids: number[]}[]|null>} The counties, or null when the search failed.
+     */
+    async function searchNodeCounties(text) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(function () { controller.abort(); }, 10 * 1000);
+
+        try {
+            const response = await fetchWithAuth(`${baseUrl()}/user/nodes/counties?text=${encodeURIComponent(text)}`, { method: 'GET', signal: controller.signal });
+            if (response.status === 404) {
+                return [];
+            }
+
+            if (!response.ok) {
+                return null;
+            }
+
+            const counties = new Map();
+            for (const area of [].concat(await response.json())) {
+                // The search answers every area type; 2 is the county (AdministrativeArealType).
+                if (!area || area.AdministrativeArealType !== 2) {
+                    continue;
+                }
+
+                const code = area.Code || String(area.Id);
+                if (!counties.has(code)) {
+                    counties.set(code, { code: code, name: area.Name || code, ids: [] });
+                }
+
+                const county = counties.get(code);
+                if (!county.ids.includes(area.Id)) {
+                    county.ids.push(area.Id);
+                }
+            }
+
+            return Array.from(counties.values()).sort(function (first, second) { return first.name.localeCompare(second.name, 'pl'); });
+        } catch (error) {
+            console.error('Error searching the counties:', error);
+            return null;
+        } finally {
+            window.clearTimeout(timer);
+        }
+    }
+
+    function nodeCountyText(county) {
+        return county.ids.length > 1 ? `${county.name} (${county.code}, ${county.ids.length} parts)` : `${county.name} (${county.code})`;
+    }
+
+    /**
+     * Builds the county picker: a search by name, and the chosen counties as removable chips.
+     *
+     * @param {string} label - The label of the field.
+     * @returns {{element: HTMLElement, ids: function(): number[]}} The picker.
+     */
+    function createNodeCountyPicker(label) {
+        const element = createNodeElement('div', 'digi-node-county');
+        const fieldLabel = createNodeElement('label', 'settings-field-label');
+        const input = document.createElement('input');
+        input.type = 'search';
+        input.autocomplete = 'off';
+        input.placeholder = 'County name, 3 letters or more';
+        fieldLabel.append(document.createTextNode(label), input);
+
+        const chips = createNodeElement('ul', 'digi-node-chips');
+        const note = createNodeElement('p', 'settings-field-hint');
+        note.setAttribute('role', 'status');
+        note.hidden = true;
+        const results = createNodeElement('ul', 'digi-node-county-results');
+        element.append(fieldLabel, note, results, chips);
+
+        const chosen = new Map();
+        let timer = null;
+        let sequence = 0;
+
+        function say(message) {
+            note.textContent = message;
+            note.hidden = !message;
+        }
+
+        function showChips() {
+            chips.textContent = '';
+            for (const county of chosen.values()) {
+                const chip = createNodeElement('li', 'digi-node-chip');
+                const name = document.createElement('span');
+                name.textContent = nodeCountyText(county);
+                const remove = createNodeElement('button', 'digi-node-icon');
+                remove.type = 'button';
+                remove.textContent = '\u00d7';
+                remove.setAttribute('aria-label', `Remove ${county.name}`);
+                remove.addEventListener('click', function () {
+                    chosen.delete(county.code);
+                    showChips();
+                    input.focus();
+                });
+                chip.append(name, remove);
+                chips.appendChild(chip);
+            }
+        }
+
+        async function search(value) {
+            const current = ++sequence;
+            say('Searching\u2026');
+            const counties = await searchNodeCounties(value);
+            if (current !== sequence) {
+                return;
+            }
+
+            results.textContent = '';
+            say(counties === null ? 'The counties could not be searched. Try again.' : (counties.length === 0 ? 'No county matches.' : ''));
+
+            for (const county of counties || []) {
+                const line = document.createElement('li');
+                const button = createNodeElement('button', 'digi-node-county-result');
+                button.type = 'button';
+                button.textContent = nodeCountyText(county);
+                button.addEventListener('click', function () {
+                    chosen.set(county.code, county);
+                    showChips();
+                    results.textContent = '';
+                    input.value = '';
+                    input.focus();
+                });
+                line.appendChild(button);
+                results.appendChild(line);
+            }
+        }
+
+        input.addEventListener('input', function () {
+            window.clearTimeout(timer);
+            const value = input.value.trim();
+
+            // A shorter text matches most of the country: megabytes for nothing.
+            if (value.length < 3) {
+                sequence++;
+                results.textContent = '';
+                say('');
+                return;
+            }
+
+            timer = window.setTimeout(function () { search(value); }, 400);
+        });
+
+        return {
+            element: element,
+            ids: function () {
+                return Array.from(chosen.values()).flatMap(function (county) { return county.ids; });
+            }
+        };
+    }
+
+    /**
+     * Builds the control of one parameter.
+     *
+     * @param {Object} field - A field of nodeParameterFields.
+     * @returns {{name: string, element: HTMLElement, read: function(): {value: *, error: string}}} The control;
+     *     a value of undefined leaves the parameter out of the input.
+     */
+    function createNodeParameterControl(field) {
+        const schema = field.schema;
+        const label = field.required ? `${field.label} *` : field.label;
+        const element = createNodeElement('div', 'digi-node-parameter');
+        element.setAttribute('data-parameter', field.name);
+        const missing = { value: undefined, error: field.required ? `${field.label} is required.` : '' };
+        let read = null;
+
+        function labelled(control) {
+            const fieldLabel = createNodeElement('label', 'settings-field-label');
+            fieldLabel.append(document.createTextNode(label), control);
+            element.appendChild(fieldLabel);
+        }
+
+        if (field.kind === 'counties') {
+            const picker = createNodeCountyPicker(label);
+            element.appendChild(picker.element);
+            read = function () {
+                const ids = picker.ids();
+                if (ids.length === 0) {
+                    return missing;
+                }
+
+                return { value: ids, error: nodeItemsError(field.label, ids.length, schema) };
+            };
+        } else if (field.kind === 'boolean') {
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = schema.default === true;
+            const fieldLabel = createNodeElement('label', 'digi-node-check');
+            fieldLabel.append(checkbox, document.createTextNode(field.label));
+            element.appendChild(fieldLabel);
+            read = function () { return { value: checkbox.checked, error: '' }; };
+        } else if (field.kind === 'enum') {
+            const select = document.createElement('select');
+            if (!field.required && schema.default === undefined) {
+                select.appendChild(new Option('\u2014', ''));
+            }
+
+            schema.enum.forEach(function (value, index) {
+                select.appendChild(new Option(String(value), String(index), false, value === schema.default));
+            });
+            labelled(select);
+            read = function () {
+                return select.value === '' ? missing : { value: schema.enum[Number(select.value)], error: '' };
+            };
+        } else {
+            const input = document.createElement('input');
+            const numeric = field.kind === 'integer' || field.kind === 'number';
+            input.type = numeric ? 'number' : 'text';
+            if (numeric) {
+                input.step = field.kind === 'integer' ? '1' : 'any';
+                if (Number.isFinite(schema.minimum)) {
+                    input.min = String(schema.minimum);
+                }
+
+                if (Number.isFinite(schema.maximum)) {
+                    input.max = String(schema.maximum);
+                }
+            }
+
+            if (field.kind === 'integers') {
+                input.placeholder = 'Whole numbers separated by commas';
+            }
+
+            if (schema.default !== undefined) {
+                input.value = Array.isArray(schema.default) ? schema.default.join(', ') : String(schema.default);
+            }
+
+            labelled(input);
+            read = function () {
+                const raw = input.value.trim();
+                if (input.validity.badInput) {
+                    return { value: undefined, error: `${field.label} must be a number.` };
+                }
+
+                if (raw === '') {
+                    return missing;
+                }
+
+                if (field.kind === 'string') {
+                    const length = Array.from(input.value).length;
+                    const error = Number.isFinite(schema.minLength) && length < schema.minLength
+                        ? `${field.label} must be at least ${schema.minLength} characters long.`
+                        : (Number.isFinite(schema.maxLength) && length > schema.maxLength ? `${field.label} must be at most ${schema.maxLength} characters long.` : '');
+                    return { value: input.value, error: error };
+                }
+
+                if (field.kind === 'integers') {
+                    const parts = raw.split(/[\s,;]+/).filter(Boolean);
+                    if (!parts.every(function (part) { return /^-?\d+$/.test(part); })) {
+                        return { value: undefined, error: `${field.label} must be whole numbers.` };
+                    }
+
+                    const numbers = parts.map(Number);
+                    const error = nodeItemsError(field.label, numbers.length, schema)
+                        || numbers.map(function (number) { return nodeRangeError(field.label, number, schema.items); }).find(Boolean) || '';
+                    return { value: numbers, error: error };
+                }
+
+                const number = Number(raw);
+                if (field.kind === 'integer' && !Number.isInteger(number)) {
+                    return { value: undefined, error: `${field.label} must be an integer.` };
+                }
+
+                return { value: number, error: nodeRangeError(field.label, number, schema) };
+            };
+        }
+
+        if (field.hint) {
+            const hint = createNodeElement('p', 'settings-field-hint');
+            hint.textContent = field.hint;
+            element.appendChild(hint);
+        }
+
+        return { name: field.name, element: element, read: read };
+    }
+
+    // "Needs at least 2 threads, 4 GB memory, 2 GB disk; recommended 16 threads, 16 GB memory."
+    function nodeRequirementsText(requirements) {
+        const describe = function (requirement) {
+            if (!requirement) {
+                return '';
+            }
+
+            const gigabytes = function (value) { return Math.round((value / 1024) * 10) / 10; };
+            return [
+                requirement.LogicalProcessors ? `${requirement.LogicalProcessors} threads` : '',
+                requirement.MemoryMiB ? `${gigabytes(requirement.MemoryMiB)} GB memory` : '',
+                requirement.FreeDiskGiB ? `${requirement.FreeDiskGiB} GB disk` : '',
+                requirement.GpuMemoryMiB ? `a GPU with ${gigabytes(requirement.GpuMemoryMiB)} GB` : (requirement.Gpu ? 'a GPU' : '')
+            ].filter(Boolean).join(', ');
+        };
+
+        const minimum = describe((requirements || {}).Minimum);
+        const recommended = describe((requirements || {}).Recommended);
+        const parts = [minimum ? `Needs at least ${minimum}` : '', recommended ? `recommended ${recommended}` : ''].filter(Boolean);
+        return parts.length > 0 ? `${parts.join('; ')}.` : '';
+    }
+
+    /**
+     * Builds the details of one job: package, machine, timings, error, the result as a collapsed tree
+     * (the host's json-tree.js, imported when a result is first shown), the last 200 log lines and the
+     * job's history in the server's own words. Everything from the server is written as text.
+     *
+     * @param {{treeUrl: string, packageOf: function(string): Object, machineOf: function(string): string}} context - What the panel reads from the list around it.
+     * @returns {{element: HTMLElement, refresh: function(Object): Promise<void>}} The panel; refresh reads again only what may have changed.
+     */
+    function createNodeJobDetails(context) {
+        const element = createNodeElement('div', 'digi-node-job-details');
+        element.hidden = true;
+
+        const note = createNodeElement('p', 'settings-field-hint');
+        note.setAttribute('role', 'status');
+        note.textContent = 'Loading\u2026';
+        const facts = createNodeElement('div', 'digi-node-job-facts');
+        const errorElement = createNodeElement('p', 'digi-node-job-error text-danger');
+        errorElement.hidden = true;
+
+        function block(title, content) {
+            const wrapper = createNodeElement('div', 'digi-node-job-block');
+            const heading = createNodeElement('div', 'digi-node-detail-label');
+            heading.textContent = title;
+            wrapper.append(heading, content);
+            wrapper.hidden = true;
+            return wrapper;
+        }
+
+        const resultElement = createNodeElement('div', 'digi-node-job-result');
+        const resultBlock = block('Result', resultElement);
+        const logElement = createNodeElement('pre', 'digi-node-log');
+        logElement.tabIndex = 0;
+        const logBlock = block('Log (last 200 lines)', logElement);
+        const historyElement = createNodeElement('ul', 'digi-node-history');
+        const historyBlock = block('History', historyElement);
+        element.append(note, facts, errorElement, resultBlock, logBlock, historyBlock);
+
+        let loading = false;
+        let loaded = '';
+        let historyLoaded = '';
+        let resultShown = null;
+
+        function showFacts(job) {
+            facts.textContent = '';
+
+            function fact(label, value) {
+                if (!value) {
+                    return;
+                }
+
+                const line = createNodeElement('div', 'digi-node-detail');
+                const labelElement = createNodeElement('span', 'digi-node-detail-label');
+                labelElement.textContent = label;
+                const valueElement = createNodeElement('span', 'digi-node-detail-value');
+                valueElement.textContent = value;
+                line.append(labelElement, valueElement);
+                facts.appendChild(line);
+            }
+
+            const nodePackage = context.packageOf(job.PackageId);
+            const machineId = job.ClaimedNodeId || job.NodeId;
+            const started = Date.parse(job.StartedAt || '');
+            const finished = Date.parse(job.FinishedAt || '');
+            const reason = job.Status === 10 ? '' : (nodeJobReasonTexts[job.Reason] || '');
+
+            fact('Script', nodePackage ? `${nodePackage.name}${nodePackage.version ? ` ${nodePackage.version}` : ''}` : job.PackageId);
+            fact('Script hash', nodePackage ? nodePackage.sha256 : '');
+            fact('Machine', machineId ? context.machineOf(machineId) : 'Any machine (none yet)');
+            fact('Reason', reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : '');
+            fact('Created', formatDateTime(job.CreatedAt));
+            fact('Started', Number.isNaN(started) ? '' : formatDateTime(job.StartedAt));
+            fact('Finished', Number.isNaN(finished) ? '' : `${formatDateTime(job.FinishedAt)}${job.FinishedLate ? ' (finished late)' : ''}`);
+            fact('Waited', Number.isNaN(started) ? '' : formatDuration(started - Date.parse(job.CreatedAt || '')));
+            fact(Number.isNaN(finished) ? 'Running for' : 'Ran for',
+                Number.isNaN(started) || (Number.isNaN(finished) && job.Status !== 3 && job.Status !== 4) ? '' : formatDuration((Number.isNaN(finished) ? Date.now() : finished) - started));
+            fact('Attempts', job.Attempts > 1 ? String(job.Attempts) : '');
+
+            const error = [job.ErrorType, job.ErrorMessage].filter(Boolean).join(': ');
+            errorElement.textContent = error;
+            errorElement.hidden = !error;
+        }
+
+        async function showResult(resultJson) {
+            if (resultJson === resultShown) {
+                return;
+            }
+
+            resultShown = resultJson;
+            resultElement.textContent = '';
+            resultBlock.hidden = !resultJson;
+            if (!resultJson) {
+                return;
+            }
+
+            try {
+                const value = JSON.parse(resultJson);
+                const module = await import(context.treeUrl);
+                const tree = new module.JsonTree();
+                tree.setData(value);
+                resultElement.appendChild(tree.element);
+            } catch (error) {
+                console.error('Error showing the result of a job:', error);
+                const raw = createNodeElement('pre', 'digi-node-log');
+                raw.textContent = resultJson;
+                resultElement.appendChild(raw);
+            }
+        }
+
+        function showLog(lines) {
+            const value = (lines || []).slice(-200).join('\n');
+            logBlock.hidden = !value;
+            if (logElement.textContent === value) {
+                return;
+            }
+
+            // A reader at the end follows the new lines; one who scrolled up stays where they are.
+            const atEnd = !logElement.textContent || logElement.scrollTop + logElement.clientHeight >= logElement.scrollHeight - 4;
+            logElement.textContent = value;
+            if (atEnd) {
+                logElement.scrollTop = logElement.scrollHeight;
+            }
+        }
+
+        async function showHistory(job) {
+            const signature = `${job.Status}|${job.Reason}|${job.Attempts}|${job.ClaimedNodeId}`;
+            if (signature === historyLoaded) {
+                return;
+            }
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/events?jobId=${encodeURIComponent(job.Id)}&take=50`);
+            if (!result.ok || !result.data) {
+                return;
+            }
+
+            historyLoaded = signature;
+            historyElement.textContent = '';
+            const events = (result.data.NodeEvents || []).slice().reverse();
+            for (const event of events) {
+                const line = document.createElement('li');
+                line.textContent = `${formatDateTime(event.CreatedAt)} \u2014 ${event.Text || ''}`;
+                historyElement.appendChild(line);
+            }
+
+            historyBlock.hidden = events.length === 0;
+        }
+
+        // A job that runs writes new log lines; any other is read again only when the list says it changed.
+        async function refresh(job) {
+            const signature = `${job.Status}|${job.Reason}|${job.ProgressCurrent}|${job.Attempts}|${job.FinishedAt}`;
+            const running = job.Status === 2 || job.Status === 3 || job.Status === 4;
+            if (loading || (signature === loaded && !running)) {
+                return;
+            }
+
+            loading = true;
+            try {
+                const result = await fetchNodeJson(`${baseUrl()}/user/nodes/jobs/item?id=${encodeURIComponent(job.Id)}`);
+                const details = result.ok ? result.data : null;
+                if (!details || !details.NodeJob) {
+                    note.textContent = result.status === 404 ? 'This job no longer exists.' : 'The details could not be read. They are asked for again.';
+                    note.hidden = false;
+                    return;
+                }
+
+                loaded = signature;
+                note.hidden = true;
+                showFacts(details.NodeJob);
+                showLog(details.LogLines);
+                await showResult(details.NodeJob.ResultJson);
+                await showHistory(details.NodeJob);
+            } finally {
+                loading = false;
+            }
+        }
+
+        return { element: element, refresh: refresh };
+    }
+
+    /**
+     * Wires the Jobs section of the Nodes tab: the job list (the newest 20, "Show more" up to 200)
+     * with its progress, its Cancel and Run again buttons and the expandable details of each job -
+     * /settings/nodes?job=<id> opens that one even when it is not among the newest - and the run form - its fields generated from the chosen script's parameter
+     * schema, and its machine picker with the fit marks of that script (fits, below recommended with
+     * the reason, or below a minimum, greyed out), straight from the server's fit route.
+     *
+     * Expected hooks inside sectionId: [data-role="list"] (its data-json-tree names the host's
+     * json-tree.js), [data-role="empty"], [data-role="status"], [data-role="more"] (button),
+     * [data-role="job-missing"] (shown when the linked job does not exist), and for the run form: [data-role="run-form"], [data-role="run-empty"] (shown with no machine),
+     * [data-role="run-script"] (select), [data-role="run-requirements"], [data-role="run-parameters"]
+     * (the generated fields), [data-role="run-json"] holding [data-role="run-input"] (the input as JSON,
+     * for a schema the form cannot show), [data-role="run-machine"] (select), [data-role="run-fit"]
+     * (the marks as a list), [data-role="run-submit"] (button), [data-role="run-reason"] (why it is
+     * unavailable) and [data-role="run-message"] (the outcome).
+     * Polls as 10 §2.3 asks: every 3 s while a job starts, runs or stops, every 10 s while jobs
+     * only wait, every 30 s otherwise.
+     *
+     * @param {string} sectionId - The id of the element holding the jobs section.
+     */
+    function setupNodeJobs(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const listElement = section.querySelector('[data-role="list"]');
+        const emptyElement = section.querySelector('[data-role="empty"]');
+        const scriptSelect = section.querySelector('[data-role="run-script"]');
+        const machineSelect = section.querySelector('[data-role="run-machine"]');
+        const inputArea = section.querySelector('[data-role="run-input"]');
+        const runButton = section.querySelector('[data-role="run-submit"]');
+        const formElement = section.querySelector('[data-role="run-form"]');
+        const noMachineElement = section.querySelector('[data-role="run-empty"]');
+        const requirementsElement = section.querySelector('[data-role="run-requirements"]');
+        const parametersElement = section.querySelector('[data-role="run-parameters"]');
+        const jsonElement = section.querySelector('[data-role="run-json"]');
+        const fitList = section.querySelector('[data-role="run-fit"]');
+        const reasonElement = section.querySelector('[data-role="run-reason"]');
+        const messageElement = section.querySelector('[data-role="run-message"]');
+
+        // Names by id; null marks an id the server no longer lists, so it is not asked for again.
+        const machineNames = {};
+        const packageInfos = {};
+
+        const moreButton = section.querySelector('[data-role="more"]');
+        const missingElement = section.querySelector('[data-role="job-missing"]');
+        const context = {
+            treeUrl: (listElement && listElement.getAttribute('data-json-tree')) || `${baseUrl()}/js/json-tree.js`,
+            packageOf: function (id) { return packageInfos[id] || null; },
+            machineOf: function (id) { return machineNames[id] || 'Removed machine'; }
+        };
+
+        // ?job=<id> (10 §2.3): that job stands in the list, open, however old it is.
+        const linkedParameter = (new URLSearchParams(window.location.search).get('job') || '').toLowerCase();
+        let linkedJobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(linkedParameter) ? linkedParameter : '';
+        let linkedJob = null;
+        let linkedMissing = false;
+        let linkedShown = false;
+        let takeCount = 20;
+
+        function isLinked(job) {
+            return !!linkedJobId && (job.Id || '').toLowerCase() === linkedJobId;
+        }
+
+        // A finished job no longer changes, so it is read once.
+        async function readLinkedJob() {
+            if (linkedJob && linkedJob.Status >= 10) {
+                return linkedJob;
+            }
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/jobs/item?id=${linkedJobId}`);
+            if (result.ok && result.data && result.data.NodeJob) {
+                linkedJob = result.data.NodeJob;
+            } else if (result.status === 404) {
+                linkedJob = null;
+                linkedMissing = true;
+            }
+
+            return linkedJob;
+        }
+
+        const rows = listElement ? createNodeRows(listElement, createJobRow) : null;
+        const poll = createNodePoll(section, 10 * 1000, load);
+
+        // A list of names is read when a job names an id that is not known yet, and only then.
+        async function readNames(names, ids, route, property, nameOf) {
+            const unknown = ids.filter(function (id) { return id && !(id in names); });
+            if (unknown.length === 0) {
+                return;
+            }
+
+            const result = await fetchNodeJson(`${baseUrl()}${route}`);
+            if (!result.ok || !result.data) {
+                return;
+            }
+
+            for (const item of result.data[property] || []) {
+                const entry = nameOf(item);
+                names[entry.id] = entry.name;
+            }
+
+            for (const id of unknown) {
+                if (!(id in names)) {
+                    names[id] = null;
+                }
+            }
+        }
+
+        async function load() {
+            // A list of scripts that could not be read is asked for again with the next round.
+            if (scriptSelect && packages === null) {
+                loadPackages();
+            }
+
+            const take = takeCount;
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/jobs?take=${take}`);
+            if (!result.ok) {
+                return null;
+            }
+
+            const jobs = ((result.data && result.data.NodeJobs) || []).slice();
+            if (moreButton) {
+                moreButton.hidden = !(jobs.length >= take && take < 200);
+            }
+
+            if (linkedJobId && !linkedMissing && !jobs.some(isLinked)) {
+                const linked = await readLinkedJob();
+                if (linked) {
+                    jobs.unshift(linked);
+                }
+            }
+
+            if (missingElement) {
+                missingElement.hidden = !linkedMissing;
+            }
+
+            // The Machines section names the machines; waiting for it saves a second read of the same list.
+            if (nodeListAnnounced && overviews === null) {
+                await Promise.race([firstAnnouncement, new Promise(function (resolve) { window.setTimeout(resolve, 2000); })]);
+            }
+
+            await readNames(machineNames, jobs.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }),
+                '/user/nodes', 'NodeOverviews', function (overview) {
+                    const machine = overview.Node || {};
+                    return { id: machine.Id, name: machine.DisplayName || machine.MachineName || 'Machine' };
+                });
+
+            await readNames(packageInfos, jobs.map(function (job) { return job.PackageId; }),
+                '/user/nodes/packages', 'NodePackages', function (nodePackage) {
+                    const manifest = nodePackage.Manifest || {};
+                    return { id: nodePackage.Id, name: { name: manifest.Name || 'Script', version: manifest.Version || '', sha256: nodePackage.Sha256 || '' } };
+                });
+
+            if (rows) {
+                rows.show(jobs, function (job) { return job.Id || ''; });
+
+                const linkedRow = linkedShown ? null : jobs.find(isLinked);
+                if (linkedRow) {
+                    linkedShown = true;
+                    const row = rows.get(linkedRow.Id);
+                    row.open();
+                    row.element.scrollIntoView({ block: 'center' });
+                }
+            }
+
+            if (emptyElement) {
+                emptyElement.hidden = jobs.length > 0;
+            }
+
+            // 10 §2.3: 3 s while a job starts, runs or stops (also a fresh Queued), 10 s while jobs
+            // only wait, 30 s otherwise.
+            const active = jobs.some(function (job) {
+                return job.Status === 2 || job.Status === 3 || job.Status === 4
+                    || (job.Status === 1 && Date.now() - Date.parse(job.CreatedAt || '') < 60 * 1000);
+            });
+            const waiting = jobs.some(function (job) {
+                return job.Status === 1 || job.Status === 5 || job.Status === 6;
+            });
+
+            return active ? 3 * 1000 : (waiting ? 10 * 1000 : 30 * 1000);
+        }
+
+        function createJobRow() {
+            let job = {};
+
+            const row = createNodeElement('div', 'digi-node-job');
+            const head = createNodeElement('div', 'digi-node-job-head');
+            const title = document.createElement('span');
+            const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
+            toggle.type = 'button';
+            toggle.textContent = '\u25be';
+            toggle.setAttribute('aria-label', 'Details of the job');
+            toggle.title = 'Details';
+            toggle.setAttribute('aria-expanded', 'false');
+            head.append(title, toggle);
+
+            const details = createNodeJobDetails(context);
+
+            function setOpen(open) {
+                details.element.hidden = !open;
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                if (open) {
+                    details.refresh(job);
+                }
+            }
+
+            toggle.addEventListener('click', function () { setOpen(details.element.hidden); });
+
+            const progress = createNodeElement('div', 'digi-node-job-progress');
+            const bar = createNodeElement('div', 'digi-load-bar');
+            bar.setAttribute('role', 'meter');
+            bar.setAttribute('aria-valuemin', '0');
+            const fill = createNodeElement('div', 'digi-load-fill');
+            fill.setAttribute('data-level', 'low');
+            bar.appendChild(fill);
+            const numbers = createNodeElement('span', 'digi-node-load-number');
+            progress.append(bar, numbers);
+
+            const message = createNodeElement('div', 'digi-node-job-message');
+
+            const cancelButton = createNodeButton('Cancel', async function () {
+                // The wire name of UserNodeJobCancelParameter.
+                await postNodeJson(`${baseUrl()}/user/nodes/jobs/cancel`, { Id: job.Id });
+                await poll.refresh();
+            });
+
+            const rerunButton = createNodeButton('Run again', async function () {
+                // The wire name of UserNodeJobRerunParameter; no PackageId means the same script.
+                await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: job.Id });
+                await poll.refresh();
+            });
+
+            row.append(head, progress, message, cancelButton, rerunButton, details.element);
+
+            function update(value) {
+                job = value;
+                row.setAttribute('data-job-id', job.Id || '');
+
+                const machineId = job.ClaimedNodeId || job.NodeId;
+                const machineName = machineId ? context.machineOf(machineId) : 'Any machine';
+                const packageName = (context.packageOf(job.PackageId) || {}).name || job.PackageId || 'Script';
+
+                // A job waiting for its machine names it in the status already.
+                title.textContent = [packageName, job.Status === 5 ? '' : machineName, nodeJobStatusText(job, machineName)].filter(Boolean).join(' \u00b7 ');
+                if (!details.element.hidden) {
+                    details.refresh(job);
+                }
+
+                const total = job.ProgressTotal;
+                const current = job.ProgressCurrent;
+                progress.hidden = !(Number.isFinite(total) && total > 0 && Number.isFinite(current));
+                if (!progress.hidden) {
+                    const percent = Math.round((current / total) * 100);
+                    const meaning = `${current.toLocaleString()} of ${total.toLocaleString()} (${percent} %)`;
+                    bar.setAttribute('aria-valuemax', String(total));
+                    bar.setAttribute('aria-valuenow', String(current));
+                    bar.setAttribute('aria-label', meaning);
+                    bar.title = meaning;
+                    fill.style.width = `${percent}%`;
+                    numbers.textContent = `${current.toLocaleString()}/${total.toLocaleString()}`;
+                }
+
+                message.textContent = job.ProgressMessage || '';
+                message.hidden = !job.ProgressMessage;
+                cancelButton.hidden = !(job.Status === 1 || job.Status === 2 || job.Status === 3 || job.Status === 4);
+                rerunButton.hidden = !(job.Status === 11 || job.Status === 12 || job.Status === 13);
+            }
+
+            return { element: row, update: update, open: function () { setOpen(true); } };
+        }
+
+        // "Open job" of the Activity section: the job is opened here as a linked one is.
+        document.addEventListener('digi:job-open', async function (event) {
+            const jobId = ((event.detail || {}).jobId || '').toLowerCase();
+            if (!jobId) {
+                return;
+            }
+
+            linkedJobId = jobId;
+            linkedJob = null;
+            linkedMissing = false;
+            linkedShown = false;
+            await poll.refresh();
+            if (linkedMissing && missingElement) {
+                missingElement.scrollIntoView({ block: 'center' });
+            }
+        });
+
+        document.addEventListener('digi:jobs-changed', function () { poll.refresh(); });
+
+        if (moreButton) {
+            moreButton.addEventListener('click', async function () {
+                takeCount = Math.min(takeCount + 20, 200);
+                moreButton.disabled = true;
+                await poll.refresh();
+                moreButton.disabled = false;
+            });
+        }
+
+        // The run form. null means not read yet: the scripts, the machines, the verdicts of the chosen script.
+        let packages = null;
+        let packagesLoading = false;
+        let overviews = null;
+        let fits = null;
+        let controls = null;
+        let sending = false;
+        let machineSignature = '';
+        let preferredMachine = '';
+        let resolveFirstAnnouncement = null;
+        const firstAnnouncement = new Promise(function (resolve) { resolveFirstAnnouncement = resolve; });
+
+        function selectedPackage() {
+            return (packages || []).find(function (nodePackage) { return nodePackage.Id === scriptSelect.value; }) || null;
+        }
+
+        function showMessage(lines, isError) {
+            if (!messageElement) {
+                return;
+            }
+
+            messageElement.textContent = '';
+            messageElement.classList.toggle('text-danger', !!isError);
+            for (const line of [].concat(lines).filter(Boolean)) {
+                const paragraph = document.createElement('p');
+                paragraph.textContent = line;
+                messageElement.appendChild(paragraph);
+            }
+
+            messageElement.hidden = messageElement.childNodes.length === 0;
+        }
+
+        // The verdict of one machine for the chosen script, or null while it is not known.
+        function fitOf(machineId) {
+            const fit = (fits || []).find(function (item) { return item.NodeId === machineId; });
+            return fit ? (fit.Fit || null) : null;
+        }
+
+        function ownOverviews() {
+            return (overviews || []).filter(function (overview) { return overview.Role !== 2; });
+        }
+
+        function updateRun() {
+            if (!runButton) {
+                return;
+            }
+
+            let reason = '';
+            if (sending) {
+                reason = 'Sending\u2026';
+            } else if (packages === null) {
+                reason = 'The scripts are not loaded yet.';
+            } else if (packages.length === 0) {
+                reason = 'No script to run yet.';
+            } else if (machineSelect && machineSelect.value === 'OwnNodes') {
+                const verdicts = ownOverviews().map(function (overview) { return fitOf((overview.Node || {}).Id); });
+                if (verdicts.length > 0 && verdicts.every(function (verdict) { return verdict && verdict.NodeFit === 3; })) {
+                    const messages = verdicts.flatMap(function (verdict) { return (verdict.NodeFitItems || []).map(function (item) { return item.Message; }); }).filter(Boolean);
+                    reason = `None of your machines meets this script's minimum${messages.length > 0 ? ` (${Array.from(new Set(messages)).join('; ')})` : ''}.`;
+                }
+            }
+
+            setNodeDisabledReason(runButton, reasonElement, reason);
+        }
+
+        function renderMachines() {
+            if (!machineSelect) {
+                return;
+            }
+
+            const own = ownOverviews();
+            const choices = own.map(function (overview) {
+                const machine = overview.Node || {};
+                const verdict = fitOf(machine.Id);
+                const mark = verdict ? nodeFitMarks[verdict.NodeFit] : null;
+                const reasons = verdict ? (verdict.NodeFitItems || []).map(function (item) { return item.Message; }).filter(Boolean).join('; ') : '';
+
+                // A machine that gets no job now (never seen, update or Windows too old, sandbox, off).
+                const status = [2, 3, 4, 5, 7, 8].indexOf(overview.Status) !== -1 ? (nodeStatusTexts[overview.Status] || '').toLowerCase() : '';
+                return {
+                    id: machine.Id,
+                    name: nodeDisplayName(machine),
+                    mark: mark ? mark.mark : '',
+                    meaning: mark ? mark.meaning : '',
+                    reasons: reasons,
+                    blocked: status || (verdict && verdict.NodeFit === 3 ? (reasons || 'below a minimum') : ''),
+                    isDefault: !!overview.IsDefault
+                };
+            });
+
+            const signature = JSON.stringify(choices);
+            const wanted = preferredMachine || machineSelect.value || 'OwnNodes';
+
+            // Rebuilt only on a change, so an open list is not reset by every round.
+            if (signature !== machineSignature || machineSelect.options.length === 0) {
+                machineSignature = signature;
+                machineSelect.textContent = '';
+
+                const preferred = choices.find(function (choice) { return choice.isDefault; });
+                machineSelect.appendChild(new Option(preferred ? `Any of my machines (${preferred.name} first)` : 'Any of my machines', 'OwnNodes'));
+
+                if (choices.length > 0) {
+                    const group = document.createElement('optgroup');
+                    group.label = 'My machines';
+                    for (const choice of choices) {
+                        const option = new Option(`${choice.mark} ${choice.name}${choice.blocked ? ` \u2014 ${choice.blocked}` : ''}`.trim(), choice.id);
+                        option.disabled = !!choice.blocked;
+                        option.title = choice.reasons || choice.meaning;
+                        group.appendChild(option);
+                    }
+
+                    machineSelect.appendChild(group);
+                }
+
+                if (fitList) {
+                    fitList.textContent = '';
+                    for (const choice of choices.filter(function (item) { return item.mark; })) {
+                        const line = document.createElement('li');
+                        line.textContent = `${choice.mark} ${choice.name}${choice.reasons ? ` \u2014 ${choice.reasons}` : ''}`;
+                        line.title = choice.meaning;
+                        fitList.appendChild(line);
+                    }
+                }
+            }
+
+            const option = Array.from(machineSelect.options).find(function (item) { return item.value === wanted && !item.disabled; });
+            machineSelect.value = option ? wanted : 'OwnNodes';
+            if (option && wanted === preferredMachine && fits !== null) {
+                preferredMachine = '';
+            }
+
+            updateRun();
+        }
+
+        async function loadFits() {
+            const packageId = scriptSelect.value;
+            if (!packageId) {
+                return;
+            }
+
+            // The marks and their reasons are the server's verdicts (NodeFit), never computed here.
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/packages/fit?packageId=${encodeURIComponent(packageId)}`);
+            if (scriptSelect.value !== packageId) {
+                return;
+            }
+
+            fits = result.ok && result.data ? (result.data.NodeMachineFits || []) : null;
+            machineSignature = '';
+            renderMachines();
+        }
+
+        function showScript() {
+            const manifest = ((selectedPackage() || {}).Manifest) || {};
+            const fields = nodeParameterFields(manifest.ParametersJson);
+            controls = fields === null ? null : fields.map(createNodeParameterControl);
+
+            if (parametersElement) {
+                parametersElement.textContent = '';
+                for (const control of controls || []) {
+                    parametersElement.appendChild(control.element);
+                }
+            }
+
+            if (jsonElement) {
+                jsonElement.hidden = controls !== null;
+            }
+
+            if (requirementsElement) {
+                requirementsElement.textContent = nodeRequirementsText(manifest.Requirements);
+                requirementsElement.hidden = !requirementsElement.textContent;
+            }
+
+            showMessage('');
+            fits = null;
+            machineSignature = '';
+            renderMachines();
+            loadFits();
+        }
+
+        async function loadPackages() {
+            if (packagesLoading) {
+                return;
+            }
+
+            packagesLoading = true;
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/packages`);
+            packagesLoading = false;
+            if (!result.ok || !result.data) {
+                updateRun();
+                return;
+            }
+
+            packages = result.data.NodePackages || [];
+            scriptSelect.textContent = '';
+            for (const nodePackage of packages) {
+                const manifest = nodePackage.Manifest || {};
+                scriptSelect.appendChild(new Option(`${manifest.Name || 'Script'}${manifest.Version ? ` ${manifest.Version}` : ''}`, nodePackage.Id || ''));
+            }
+
+            showScript();
+        }
+
+        function announced(list) {
+            const ids = function (value) { return (value || []).map(function (overview) { return (overview.Node || {}).Id; }).join(','); };
+            const changed = overviews !== null && ids(overviews) !== ids(list);
+            overviews = list;
+
+            for (const overview of list) {
+                const machine = overview.Node || {};
+                machineNames[machine.Id] = nodeDisplayName(machine);
+            }
+
+            // Nothing to run on: the form gives way to a pointer to the Machines section.
+            if (formElement && noMachineElement) {
+                formElement.hidden = list.length === 0;
+                noMachineElement.hidden = list.length > 0;
+            }
+
+            if (changed && scriptSelect && scriptSelect.value) {
+                loadFits();
+            }
+
+            renderMachines();
+            resolveFirstAnnouncement();
+        }
+
+        function readInput() {
+            if (controls === null) {
+                const raw = (inputArea && inputArea.value.trim()) || '{}';
+                try {
+                    const parsed = JSON.parse(raw);
+                    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                        ? { json: raw, errors: [] }
+                        : { json: null, errors: ['The input must be a JSON object.'] };
+                } catch (error) {
+                    return { json: null, errors: ['The input is not valid JSON.'] };
+                }
+            }
+
+            const input = {};
+            const errors = [];
+            for (const control of controls) {
+                const answer = control.read();
+                if (answer.error) {
+                    errors.push(answer.error);
+                } else if (answer.value !== undefined) {
+                    input[control.name] = answer.value;
+                }
+            }
+
+            return { json: JSON.stringify(input), errors: errors };
+        }
+
+        function runRefusalText(status) {
+            return status === 400 ? 'The server refused the input. Check the values.'
+                : status === 403 ? 'You may not run this script.'
+                    : status === 404 ? 'This script or machine is no longer available. Reload the page.'
+                        : status === 409 ? 'This version of the script is disabled. Reload the page to get the current one.'
+                            : status === 413 ? 'The input is too large. Choose fewer values.'
+                                : status === 429 ? 'Too many jobs are waiting, running or were created in the last hour. Try again later.'
+                                    : 'No answer from the server. Press Run again: the same job is not created twice.';
+        }
+
+        document.addEventListener('digi:nodes', function (event) { announced(event.detail || []); });
+
+        if (scriptSelect) {
+            // Without the Machines section on the page, the form reads the list itself.
+            if (!nodeListAnnounced) {
+                fetchNodeJson(`${baseUrl()}/user/nodes`).then(function (result) {
+                    if (result.ok && result.data) {
+                        announced(result.data.NodeOverviews || []);
+                    }
+                });
+            }
+
+            scriptSelect.addEventListener('change', showScript);
+
+            // "Can run" of a machine opens the form with the script and that machine chosen (10 §2.1.1).
+            document.addEventListener('digi:node-run', function (event) {
+                const detail = event.detail || {};
+                if (!(packages || []).some(function (nodePackage) { return nodePackage.Id === detail.packageId; })) {
+                    return;
+                }
+
+                preferredMachine = detail.nodeId || '';
+                if (scriptSelect.value !== detail.packageId) {
+                    scriptSelect.value = detail.packageId;
+                    showScript();
+                } else {
+                    renderMachines();
+                }
+
+                scriptSelect.scrollIntoView({ block: 'center' });
+                scriptSelect.focus({ preventScroll: true });
+            });
+        }
+
+        // A message is about what was sent or refused; it goes as soon as the form is changed.
+        if (formElement) {
+            formElement.addEventListener('input', function () { showMessage(''); });
+        }
+
+        if (machineSelect) {
+            machineSelect.addEventListener('change', function () {
+                preferredMachine = '';
+                updateRun();
+            });
+        }
+
+        // The run that has no definite answer yet: clicking again with the same choice repeats its
+        // requestId, so the server answers with the job it may already have created.
+        let pendingRun = null;
+
+        if (runButton) {
+            updateRun();
+
+            runButton.addEventListener('click', async function () {
+                const packageId = scriptSelect ? scriptSelect.value : '';
+                const machineValue = machineSelect ? machineSelect.value : 'OwnNodes';
+                if (!packageId || sending) {
+                    return;
+                }
+
+                const input = readInput();
+                if (input.errors.length > 0) {
+                    showMessage(input.errors, true);
+                    return;
+                }
+
+                // The wire names of the upstream's NodeJobCreateRequest: PackageId, Target, NodeId,
+                // InputJson (JSON as text), RequestId. Target is the number of the NodeJobTarget.
+                const body = {
+                    PackageId: packageId,
+                    Target: machineValue === 'OwnNodes' ? 2 : 1,
+                    InputJson: input.json
+                };
+
+                if (body.Target === 1) {
+                    body.NodeId = machineValue;
+                }
+
+                const run = JSON.stringify(body);
+                if (!pendingRun || pendingRun.run !== run) {
+                    pendingRun = { run: run, requestId: newNodeRequestId() };
+                }
+
+                body.RequestId = pendingRun.requestId;
+
+                sending = true;
+                showMessage('');
+                updateRun();
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/jobs`, body);
+                sending = false;
+                updateRun();
+
+                // A lost answer and a server failure say nothing about the job; anything else does.
+                if (result.ok || (result.status >= 400 && result.status < 500)) {
+                    pendingRun = null;
+                }
+
+                if (result.ok) {
+                    showMessage('Job created.', false);
+                    await poll.refresh();
+                } else if (result.status !== 401) {
+                    showMessage(runRefusalText(result.status), true);
+                }
+            });
+        }
+
+        poll.start();
+    }
+
+    // The channels a category always uses, whatever was chosen (17 §6, the server's NodeNotificationChannels):
+    // Security every one, Decisions the bell and the tray, the operator's alarms the bell.
+    const nodeFixedChannels = { 1: [1, 2, 3], 2: [1, 2], 8: [1] };
+    const nodeChannelTexts = { 1: 'Bell', 2: 'Tray', 3: 'E-mail' };
+
+    /**
+     * Wires the "Notification settings" dialog of the Activity section: where each category of event
+     * also goes. The preferences are read when the dialog opens and written as a whole.
+     *
+     * Expected hooks inside the section: [data-role="notifications-open"] (button),
+     * [data-role="notifications-dialog"] (dialog) holding [data-role="notifications"],
+     * [data-role="notifications-message"], [data-role="notifications-save"] and
+     * [data-role="notifications-close"] (buttons).
+     *
+     * @param {HTMLElement} section - The Activity section.
+     */
+    function setupNodeNotifications(section) {
+        const openButton = section.querySelector('[data-role="notifications-open"]');
+        const dialog = section.querySelector('[data-role="notifications-dialog"]');
+        const element = section.querySelector('[data-role="notifications"]');
+        const messageElement = section.querySelector('[data-role="notifications-message"]');
+        const saveButton = section.querySelector('[data-role="notifications-save"]');
+        const closeButton = section.querySelector('[data-role="notifications-close"]');
+        if (!openButton || !dialog || !element || !saveButton) {
+            return;
+        }
+
+        // The preferences on screen; null while they could not be read, so nothing is written over them.
+        let preferences = null;
+
+        function say(message, isError) {
+            if (messageElement) {
+                messageElement.textContent = message;
+                messageElement.classList.toggle('text-danger', !!isError);
+                messageElement.hidden = !message;
+            }
+        }
+
+        function show() {
+            element.textContent = '';
+            for (const preference of preferences || []) {
+                const line = createNodeElement('fieldset', 'digi-node-notification');
+                line.setAttribute('data-category', String(preference.Category));
+                const legend = document.createElement('legend');
+                legend.textContent = nodeCategoryTexts[preference.Category] || 'Unknown';
+                line.appendChild(legend);
+
+                for (const channel of [1, 2, 3]) {
+                    const fixed = (nodeFixedChannels[preference.Category] || []).indexOf(channel) !== -1;
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.value = String(channel);
+                    checkbox.checked = fixed || (preference.Channels || []).indexOf(channel) !== -1;
+                    // E-mail is not sent yet (D40); the stored choice is kept and written back unchanged.
+                    checkbox.disabled = fixed || channel === 3;
+                    if (fixed) {
+                        checkbox.title = 'Always on';
+                    }
+
+                    const label = createNodeElement('label', 'digi-node-check');
+                    label.append(checkbox, document.createTextNode(nodeChannelTexts[channel]));
+                    line.appendChild(label);
+                }
+
+                element.appendChild(line);
+            }
+        }
+
+        openButton.addEventListener('click', async function () {
+            preferences = null;
+            saveButton.disabled = true;
+            element.textContent = 'Loading\u2026';
+            say('');
+            dialog.showModal();
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/notifications`);
+            if (!result.ok || !result.data) {
+                element.textContent = '';
+                say('The notification settings could not be loaded. Close and try again.', true);
+                return;
+            }
+
+            preferences = result.data.NodeNotificationPreferences || [];
+            saveButton.disabled = false;
+            show();
+        });
+
+        saveButton.addEventListener('click', async function () {
+            if (!preferences) {
+                return;
+            }
+
+            const body = {
+                NodeNotificationPreferences: preferences.map(function (preference) {
+                    const line = element.querySelector(`[data-category="${preference.Category}"]`);
+                    const channels = line ? Array.from(line.querySelectorAll('input:checked')).map(function (checkbox) { return Number(checkbox.value); }) : [];
+                    return { Category: preference.Category, Channels: channels };
+                })
+            };
+
+            saveButton.disabled = true;
+            say('');
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/notifications`, body);
+            saveButton.disabled = false;
+            if (!result.ok) {
+                say('Saving failed. Try again.', true);
+                return;
+            }
+
+            // The server answers what counts now.
+            if (result.data && result.data.NodeNotificationPreferences) {
+                preferences = result.data.NodeNotificationPreferences;
+                show();
+            }
+
+            say('Saved.');
+        });
+
+        if (closeButton) {
+            closeButton.addEventListener('click', function () { dialog.close(); });
+        }
+    }
+
+    // A link to a section of the Nodes tab (the bell's "All activity") is followed before the sections above
+    // it have their content, so they push it away. It is brought back while they grow, until the visitor does
+    // something or a few seconds have passed.
+    function keepSectionInView(section) {
+        if (!window.ResizeObserver || !section.parentElement) {
+            return;
+        }
+
+        const observer = new ResizeObserver(function () { section.scrollIntoView({ block: 'start' }); });
+        const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+
+        function release() {
+            observer.disconnect();
+            for (const input of inputs) {
+                window.removeEventListener(input, release, true);
+            }
+        }
+
+        for (const input of inputs) {
+            window.addEventListener(input, release, { capture: true, passive: true });
+        }
+
+        for (const element of section.parentElement.children) {
+            observer.observe(element);
+        }
+
+        window.setTimeout(release, 5 * 1000);
+    }
+
+    /**
+     * Wires the Activity section of the Nodes tab: every event the server still keeps (90 days by
+     * default), newest first, filterable by machine, job and category - the filtering is the
+     * server's - each with who did it and what can be done about it. The newest page is polled;
+     * "Show older" adds the page before it. Also the notification settings dialog.
+     *
+     * Expected hooks inside sectionId: [data-role="list"], [data-role="empty"], [data-role="status"],
+     * [data-role="filter-node"] (select), [data-role="filter-job"] (input), [data-role="filter-category"]
+     * (select), [data-role="older"] (button), [data-role="message"] (the outcome of an action) and the
+     * hooks of setupNodeNotifications.
+     *
+     * @param {string} sectionId - The id of the element holding the activity section.
+     */
+    function setupNodeActivity(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const listElement = section.querySelector('[data-role="list"]');
+        const emptyElement = section.querySelector('[data-role="empty"]');
+        const nodeFilter = section.querySelector('[data-role="filter-node"]');
+        const jobFilter = section.querySelector('[data-role="filter-job"]');
+        const categoryFilter = section.querySelector('[data-role="filter-category"]');
+        const olderButton = section.querySelector('[data-role="older"]');
+        const messageElement = section.querySelector('[data-role="message"]');
+
+        if (categoryFilter && categoryFilter.options.length === 0) {
+            categoryFilter.appendChild(new Option('Every category', ''));
+            for (const key of Object.keys(nodeCategoryTexts)) {
+                categoryFilter.appendChild(new Option(nodeCategoryTexts[key], nodeCategoryNames[key]));
+            }
+        }
+
+        const rows = listElement ? createNodeRows(listElement, createEventRow) : null;
+        const poll = createNodePoll(section, 30 * 1000, load);
+
+        // The events on screen by id, read under the filters of shownFilters; olderCursor asks for the
+        // page before the oldest of them.
+        let shown = new Map();
+        let shownFilters = null;
+        let olderCursor = null;
+        let olderRead = false;
+
+        // The signed-in user's machines by id; null while they are not known.
+        let machines = null;
+
+        function say(message, isError) {
+            if (messageElement) {
+                messageElement.textContent = message;
+                messageElement.classList.toggle('text-danger', !!isError);
+                messageElement.hidden = !message;
+            }
+        }
+
+        function filters() {
+            const parameters = ['take=50'];
+            if (nodeFilter && nodeFilter.value) {
+                parameters.push(`nodeId=${encodeURIComponent(nodeFilter.value)}`);
+            }
+
+            if (jobFilter && jobFilter.value.trim()) {
+                parameters.push(`jobId=${encodeURIComponent(jobFilter.value.trim())}`);
+            }
+
+            if (categoryFilter && categoryFilter.value) {
+                parameters.push(`category=${encodeURIComponent(categoryFilter.value)}`);
+            }
+
+            return parameters.join('&');
+        }
+
+        function render() {
+            if (shownFilters === null) {
+                return;
+            }
+
+            const events = Array.from(shown.values()).sort(function (first, second) {
+                return (Date.parse(second.CreatedAt) || 0) - (Date.parse(first.CreatedAt) || 0);
+            });
+
+            if (rows) {
+                rows.show(events, function (event) { return event.Id || ''; });
+            }
+
+            if (emptyElement) {
+                emptyElement.hidden = events.length > 0;
+            }
+
+            if (olderButton) {
+                olderButton.hidden = !olderCursor;
+            }
+        }
+
+        async function load() {
+            const parameters = filters();
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/events?${parameters}`);
+            if (!result.ok) {
+                return null;
+            }
+
+            // The filters changed while this page was read: the round that follows reads under the new ones.
+            if (parameters !== filters()) {
+                return 30 * 1000;
+            }
+
+            const page = (result.data && result.data.NodeEvents) || [];
+
+            // With older pages on screen the newest one is added to them, unless so much is new that
+            // there would be a gap between the two.
+            const gap = page.length >= 50 && !page.some(function (event) { return shown.has(event.Id); });
+            if (parameters !== shownFilters || !olderRead || gap) {
+                shown = new Map();
+                olderCursor = (result.data && result.data.OlderCursor) || null;
+                olderRead = false;
+                shownFilters = parameters;
+            }
+
+            for (const event of page) {
+                shown.set(event.Id, event);
+            }
+
+            render();
+            return 30 * 1000;
+        }
+
+        if (olderButton) {
+            olderButton.addEventListener('click', async function () {
+                const parameters = shownFilters;
+                const cursor = olderCursor;
+                if (!cursor) {
+                    return;
+                }
+
+                olderButton.disabled = true;
+                say('');
+                const result = await fetchNodeJson(`${baseUrl()}/user/nodes/events?${parameters}&before=${encodeURIComponent(cursor)}`);
+                olderButton.disabled = false;
+                if (parameters !== shownFilters || cursor !== olderCursor) {
+                    return;
+                }
+
+                if (!result.ok || !result.data) {
+                    say('Older events could not be read. Try again.', true);
+                    return;
+                }
+
+                for (const event of result.data.NodeEvents || []) {
+                    shown.set(event.Id, event);
+                }
+
+                olderCursor = result.data.OlderCursor || null;
+                olderRead = true;
+                render();
+            });
+        }
+
+        function filterChanged() {
+            say('');
+            poll.refresh();
+        }
+
+        function showMachines(overviews) {
+            const found = new Map((overviews || []).map(function (overview) {
+                const machine = overview.Node || {};
+                return [machine.Id, machine.DisplayName || machine.MachineName || 'Machine'];
+            }));
+            const changed = JSON.stringify(Array.from(found)) !== JSON.stringify(Array.from(machines || []));
+            machines = found;
+
+            if (nodeFilter && changed) {
+                const selected = nodeFilter.value;
+                nodeFilter.textContent = '';
+                nodeFilter.appendChild(new Option('Every machine', ''));
+                for (const [id, name] of found) {
+                    nodeFilter.appendChild(new Option(name, id));
+                }
+
+                nodeFilter.value = found.has(selected) ? selected : '';
+                if (nodeFilter.value !== selected) {
+                    filterChanged();
+                }
+            }
+
+            // Which events still name a machine of the account is now known.
+            render();
+        }
+
+        if (nodeFilter) {
+            nodeFilter.appendChild(new Option('Every machine', ''));
+            nodeFilter.addEventListener('change', filterChanged);
+        }
+
+        document.addEventListener('digi:nodes', function (event) { showMachines(event.detail); });
+
+        // Without the Machines section on the page, the section reads the list itself.
+        if (!nodeListAnnounced) {
+            fetchNodeJson(`${baseUrl()}/user/nodes`).then(function (result) {
+                if (result.ok && result.data) {
+                    showMachines(result.data.NodeOverviews);
+                }
+            });
+        }
+
+        if (jobFilter) {
+            jobFilter.addEventListener('change', filterChanged);
+        }
+
+        if (categoryFilter) {
+            categoryFilter.addEventListener('change', filterChanged);
+        }
+
+        function rerunRefusalText(status) {
+            return status === 404 ? 'This job or its script no longer exists.'
+                : status === 409 ? 'This job cannot be run again, or its script is disabled.'
+                    : status === 429 ? 'Too many jobs are waiting, running or were created in the last hour. Try again later.'
+                        : 'Running the job again failed. Try again.';
+        }
+
+        function createEventRow() {
+            let event = {};
+
+            const row = createNodeElement('div', 'digi-node-event');
+            const head = createNodeElement('div', 'digi-node-event-head');
+            const time = createNodeElement('span', 'digi-node-event-time');
+            const who = createNodeElement('span', 'digi-node-event-actor');
+            head.append(time, who);
+
+            // The text is the server's own (17 §4): what happened, in the words the service chose.
+            const text = createNodeElement('div', 'digi-node-event-text');
+
+            const actions = createNodeElement('div', 'digi-node-event-actions');
+
+            const openButton = createNodeButton('Open job', function () {
+                document.dispatchEvent(new CustomEvent('digi:job-open', { detail: { jobId: event.JobId } }));
+            });
+
+            const rerunButton = createNodeButton('Run again', async function () {
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: event.JobId });
+                say(result.ok ? 'The job is queued again.' : rerunRefusalText(result.status), !result.ok);
+                if (result.ok) {
+                    document.dispatchEvent(new CustomEvent('digi:jobs-changed'));
+                    await poll.refresh();
+                }
+            });
+
+            const disownButton = createNodeButton('This wasn\u2019t me', async function () {
+                const name = (machines && machines.get(event.NodeId)) || 'this machine';
+                if (!window.confirm(`This wasn't you? '${name}' is removed now: it stops running jobs and must be connected again to come back.`)) {
+                    return;
+                }
+
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/remove`, { Id: event.NodeId });
+                say(result.ok ? `'${name}' was removed. Change your password too.` : 'The machine could not be removed. Try again, or remove it under Machines.', !result.ok);
+                if (result.ok) {
+                    document.dispatchEvent(new CustomEvent('digi:nodes-changed'));
+                    await poll.refresh();
+                }
+            }, 'digi-node-disown');
+
+            const readButton = createNodeButton('Mark read', async function () {
+                // The wire name of the upstream's NodeEventReadRequest.
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/events/read`, { Ids: [event.Id] });
+                if (!result.ok) {
+                    say('The event could not be marked as read. Try again.', true);
+                    return;
+                }
+
+                // An older page is not polled, so the row is told here.
+                event.ReadAt = event.ReadAt || new Date().toISOString();
+                update(event);
+                document.dispatchEvent(new CustomEvent('digi:events-read'));
+                await poll.refresh();
+            });
+
+            actions.append(openButton, rerunButton, disownButton, readButton);
+            row.append(head, text, actions);
+
+            function update(value) {
+                event = value;
+                time.textContent = formatAge(event.CreatedAt);
+                time.title = formatDateTime(event.CreatedAt);
+                who.textContent = nodeActorTexts[event.Actor] || 'Unknown';
+                text.textContent = event.Text || '';
+                openButton.hidden = !event.JobId;
+                // A job that failed, was cancelled or expired (the server's NodeEventType 10, 11, 12).
+                rerunButton.hidden = !(event.JobId && (event.Type === 10 || event.Type === 11 || event.Type === 12));
+                // A Security event (NodeEventSeverity 5) about a machine that is still the account's; a removal
+                // (NodeEventType 2) has nothing left to remove.
+                disownButton.hidden = !(event.Severity === 5 && event.NodeId && event.Type !== 2 && (machines === null || machines.has(event.NodeId)));
+                readButton.hidden = !!event.ReadAt;
+            }
+
+            return { element: row, update: update };
+        }
+
+        setupNodeNotifications(section);
+        poll.start();
+
+        if (window.location.hash === `#${sectionId}`) {
+            keepSectionInView(section);
+        }
+    }
+
+    // What a row of the bell is about, by the server's NodeEventSeverity: the bell counts these three.
+    const nodeBellTexts = { 3: 'Warning', 4: 'Decision', 5: 'Security' };
+
+    /**
+     * Wires the bell of the site header (10 §2.5, D62): the count of unread warnings, decisions and
+     * security events, a short list of them loaded when it is opened, and the same count on the
+     * "Nodes" tab of the settings. It polls every 60 seconds while the visitor is signed in and the
+     * page is visible.
+     *
+     * The server says whether the bell is wanted at all: on poll: false the page asks once and shows
+     * no bell.
+     *
+     * A collapsed header is moved off screen and takes everything inside it along, so the list and a
+     * second, corner bell are moved to the body. The corner bell shows only over a collapsed header
+     * while a Decision or Security event is unread ("pinned"); node-bell.css decides that.
+     *
+     * Expected hooks inside elementId: [data-role="bell-button"] holding [data-role="bell-count"],
+     * and [data-role="bell-panel"] holding [data-role="bell-list"].
+     *
+     * @param {string} elementId - The id of the bell element in the header.
+     */
+    function setupNodeBell(elementId) {
+        const element = document.getElementById(elementId);
+        if (!element) {
+            return;
+        }
+
+        const button = element.querySelector('[data-role="bell-button"]');
+        const panel = element.querySelector('[data-role="bell-panel"]');
+        const listElement = element.querySelector('[data-role="bell-list"]');
+        if (!button || !panel || !listElement) {
+            return;
+        }
+
+        const corner = button.cloneNode(true);
+        corner.className = 'digi-node-bell-corner';
+        corner.setAttribute('data-role', 'bell-corner');
+        corner.hidden = true;
+        document.body.append(corner, panel);
+
+        // The bell the list was opened from, and the unread count of the last summary.
+        let anchor = null;
+        let unread = 0;
+
+        const poll = createNodePoll(element, 60 * 1000, load);
+
+        function showCount(countElement) {
+            countElement.textContent = unread > 99 ? '99+' : String(unread);
+            countElement.hidden = unread === 0;
+        }
+
+        // The "Nodes" tab of the settings pages carries the same count.
+        function tabCounts() {
+            for (const tab of document.querySelectorAll('.settings-tab[href$="/settings/nodes"]')) {
+                if (!tab.querySelector('[data-role="bell-tab-count"]')) {
+                    const count = createNodeElement('span', 'digi-node-tab-count');
+                    count.setAttribute('data-role', 'bell-tab-count');
+                    tab.appendChild(count);
+                }
+            }
+
+            return Array.from(document.querySelectorAll('[data-role="bell-tab-count"]'));
+        }
+
+        function show(summary) {
+            unread = summary.Unread || 0;
+            element.hidden = false;
+            corner.hidden = false;
+            corner.setAttribute('data-pinned', summary.Pinned ? 'true' : 'false');
+
+            const label = unread > 0 ? `Notifications, ${unread} unread` : 'Notifications';
+            for (const bell of [button, corner]) {
+                bell.setAttribute('aria-label', label);
+                showCount(bell.querySelector('[data-role="bell-count"]'));
+            }
+
+            tabCounts().forEach(showCount);
+        }
+
+        function hide() {
+            close(false);
+            element.hidden = true;
+            corner.hidden = true;
+            for (const count of document.querySelectorAll('[data-role="bell-tab-count"]')) {
+                count.hidden = true;
+            }
+        }
+
+        async function load() {
+            if (!isLoggedIn()) {
+                hide();
+                poll.stop();
+                return 60 * 1000;
+            }
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/events/summary`);
+            if (!result.ok || !result.data) {
+                return null;
+            }
+
+            if (!result.data.Poll) {
+                // The server's decision (D62): this page asked once and shows no bell.
+                hide();
+                poll.stop();
+                return 60 * 1000;
+            }
+
+            show(result.data);
+            return 60 * 1000;
+        }
+
+        // Under the bell it was opened from, and inside the window wherever that bell stands.
+        function place() {
+            const rectangle = anchor.getBoundingClientRect();
+            const width = document.documentElement.clientWidth;
+            panel.style.top = `${Math.max(8, rectangle.bottom + 4)}px`;
+            panel.style.right = `${Math.max(8, Math.min(width - rectangle.right, width - panel.offsetWidth - 8))}px`;
+        }
+
+        function close(focus) {
+            if (panel.hidden || !anchor) {
+                return;
+            }
+
+            panel.hidden = true;
+            anchor.setAttribute('aria-expanded', 'false');
+            if (focus) {
+                anchor.focus();
+            }
+
+            anchor = null;
+        }
+
+        function note(message) {
+            const line = createNodeElement('div', 'digi-node-bell-note');
+            line.textContent = message;
+            listElement.appendChild(line);
+        }
+
+        function row(event) {
+            const link = createNodeElement('a', 'digi-node-bell-event');
+            link.href = event.JobId
+                ? `${baseUrl()}/settings/nodes?job=${encodeURIComponent(event.JobId)}`
+                : `${baseUrl()}/settings/nodes#settings-nodes-activity`;
+            link.setAttribute('data-severity', String(event.Severity));
+
+            const meta = createNodeElement('span', 'digi-node-bell-meta');
+            meta.textContent = `${nodeBellTexts[event.Severity]} \u00b7 ${formatAge(event.CreatedAt)}`;
+            const text = createNodeElement('span');
+            text.textContent = event.Text || '';
+            link.append(meta, text);
+
+            // A link to a part of the page already open does not leave the page.
+            link.addEventListener('click', function () { close(false); });
+            return link;
+        }
+
+        async function open(bell) {
+            close(false);
+            anchor = bell;
+            listElement.textContent = '';
+            note('Loading\u2026');
+            panel.hidden = false;
+            anchor.setAttribute('aria-expanded', 'true');
+            place();
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/events?take=50`);
+            if (anchor !== bell) {
+                return;
+            }
+
+            listElement.textContent = '';
+            if (!result.ok) {
+                note('The events could not be loaded.');
+                return;
+            }
+
+            // What the server counts: unread, a warning or more, and a decision only while it is open.
+            const events = ((result.data && result.data.NodeEvents) || [])
+                .filter(function (event) { return !event.ReadAt && nodeBellTexts[event.Severity] && !(event.Severity === 4 && event.ResolvedAt); })
+                .slice(0, 10);
+            for (const event of events) {
+                listElement.appendChild(row(event));
+            }
+
+            if (unread > events.length) {
+                note(`${unread - events.length} more under All activity.`);
+            } else if (events.length === 0) {
+                note('Nothing unread.');
+            }
+        }
+
+        for (const bell of [button, corner]) {
+            bell.addEventListener('click', function () {
+                if (anchor === bell) {
+                    close(false);
+                } else {
+                    open(bell);
+                }
+            });
+        }
+
+        // In the capture phase: the header's own menus stop their clicks from reaching the document.
+        document.addEventListener('click', function (event) {
+            if (anchor && !panel.contains(event.target) && !anchor.contains(event.target)) {
+                close(false);
+            }
+        }, true);
+
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                close(true);
+            }
+        });
+
+        window.addEventListener('resize', function () { close(false); });
+
+        document.addEventListener('digi:events-read', function () { poll.refresh(); });
+
+        document.addEventListener('digi:signed-out', function () {
+            hide();
+            poll.stop();
+        });
+
+        poll.start();
+    }
+
+    // The settings the "Limits and storage" card shows, in its order, by the server's key.
+    const nodeSettingTexts = {
+        'nodes.maxPerAccount': { label: 'Machines', editable: false },
+        'jobs.maxActive': { label: 'Jobs running or waiting', editable: false },
+        'workflows.maxRunning': { label: 'Workflows', editable: false },
+        'jobs.maxPerHour': { label: 'New jobs this hour', editable: false },
+        'artifacts.quotaGB': { label: 'Stored files', editable: false, unit: 'GB', bar: true },
+        'retention.jobDays': { label: 'Keep finished jobs for', editable: true },
+        'retention.outputDays': { label: 'Keep output files for', editable: true, note: 'pinned files stay' }
+    };
+
+    /**
+     * Wires the "Limits and storage" card of the Nodes tab: what the account uses of its limits and
+     * how long its jobs and files are kept, from the settings relay (24 §3). The limits only the
+     * Superuser changes are shown with their use; the two retention times have one Save and one
+     * Reset to default. The server owns the ranges and refuses a value outside them.
+     *
+     * Expected hooks inside sectionId: [data-role="list"], [data-role="empty"] and [data-role="status"].
+     *
+     * @param {string} sectionId - The id of the element holding the settings card.
+     */
+    function setupNodeSettings(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const listElement = section.querySelector('[data-role="list"]');
+        const emptyElement = section.querySelector('[data-role="empty"]');
+        const statusElement = section.querySelector('[data-role="status"]');
+
+        function showStatus(text, isError) {
+            if (!statusElement) {
+                return;
+            }
+
+            statusElement.textContent = text;
+            statusElement.classList.toggle('text-danger', !!isError);
+            statusElement.hidden = !text;
+        }
+
+        async function load() {
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/settings`);
+            if (!result.ok) {
+                showStatus('The settings could not be loaded. Try again later.', true);
+                return;
+            }
+
+            const settings = (result.data && result.data.NodeSettingResults) || [];
+            const usages = (result.data && result.data.NodeSettingUsages) || [];
+
+            const shown = Object.keys(nodeSettingTexts).map(function (key) {
+                return settings.find(function (setting) { return setting.Key === key; });
+            }).filter(Boolean);
+
+            if (emptyElement) {
+                emptyElement.hidden = shown.length > 0;
+            }
+
+            if (!listElement) {
+                return;
+            }
+
+            listElement.textContent = '';
+
+            const limits = createNodeElement('div', 'digi-node-limits');
+            for (const setting of shown.filter(function (item) { return !nodeSettingTexts[item.Key].editable; })) {
+                limits.appendChild(limitRow(setting, usages));
+            }
+
+            listElement.appendChild(limits);
+
+            const retention = shown.filter(function (item) { return nodeSettingTexts[item.Key].editable; });
+            if (retention.length > 0) {
+                listElement.appendChild(retentionForm(retention));
+            }
+        }
+
+        // A limit of the account: told with its use where the server counts it, not offered for change.
+        function limitRow(setting, usages) {
+            const card = nodeSettingTexts[setting.Key];
+            const row = createNodeElement('div', 'digi-node-setting');
+            row.setAttribute('data-setting', setting.Key);
+
+            const label = createNodeElement('span', 'digi-node-setting-key');
+            label.textContent = card.label;
+
+            const usage = usages.find(function (item) { return item.Key === setting.Key; });
+            const used = usage && Number.isFinite(usage.Value) ? usage.Value : null;
+            const unit = card.unit ? ` ${card.unit}` : '';
+            const value = createNodeElement('span', 'digi-node-setting-usage');
+            value.textContent = used === null ? `up to ${setting.Value}${unit}` : `${used.toLocaleString(undefined, { maximumFractionDigits: 1 })} of ${setting.Value}${unit}`;
+            row.append(label, value);
+
+            if (card.bar && used !== null && setting.Value > 0) {
+                const percent = Math.min(100, Math.round((used / setting.Value) * 100));
+                const bar = createNodeElement('div', 'digi-load-bar');
+                bar.setAttribute('role', 'meter');
+                bar.setAttribute('aria-valuemin', '0');
+                bar.setAttribute('aria-valuemax', String(setting.Value));
+                bar.setAttribute('aria-valuenow', String(used));
+                bar.setAttribute('aria-label', `${card.label}: ${value.textContent}`);
+                const fill = createNodeElement('div', 'digi-load-fill');
+                fill.setAttribute('data-level', percent < 60 ? 'low' : (percent < 85 ? 'elevated' : 'high'));
+                fill.style.width = `${percent}%`;
+                bar.appendChild(fill);
+                row.appendChild(bar);
+            }
+
+            return row;
+        }
+
+        function retentionForm(settings) {
+            const form = createNodeElement('form', 'digi-node-retention');
+            form.noValidate = true;
+
+            const fields = settings.map(function (setting) {
+                const card = nodeSettingTexts[setting.Key];
+                // The range a user may pick from: down to the user minimum, up to what is allowed (24 §3).
+                const minimum = Number.isFinite(setting.UserMinimum) ? setting.UserMinimum : setting.Minimum;
+                const maximum = Number.isFinite(setting.Allowed) ? setting.Allowed : setting.Maximum;
+
+                const row = createNodeElement('div', 'digi-node-setting');
+                row.setAttribute('data-setting', setting.Key);
+
+                const label = createNodeElement('label', 'digi-node-setting-key');
+                label.textContent = card.label;
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.step = '1';
+                input.min = String(minimum);
+                input.max = String(maximum);
+                input.value = Number.isFinite(setting.Value) ? String(setting.Value) : '';
+                input.id = `setting-${setting.Key.replace('.', '-')}`;
+                label.htmlFor = input.id;
+
+                const range = createNodeElement('span', 'digi-node-setting-range');
+                range.textContent = `days (${minimum}\u2013${maximum})${card.note ? ` \u00b7 ${card.note}` : ''}`;
+                row.append(label, input, range);
+                form.appendChild(row);
+
+                return { setting: setting, label: card.label, input: input, minimum: minimum, maximum: maximum };
+            });
+
+            const saveButton = createNodeElement('button', 'gis-button');
+            saveButton.type = 'submit';
+            saveButton.textContent = 'Save';
+            const resetButton = createNodeElement('button', 'gis-button');
+            resetButton.type = 'button';
+            resetButton.textContent = 'Reset to default';
+            const buttons = createNodeElement('div', 'digi-node-retention-actions');
+            buttons.append(saveButton, resetButton);
+            form.appendChild(buttons);
+
+            // The upstream takes one setting at a time; the first refusal stops the round.
+            async function write(changes, done) {
+                saveButton.disabled = true;
+                resetButton.disabled = true;
+                showStatus('');
+
+                let refused = 0;
+                let written = false;
+                for (const change of changes) {
+                    // The wire names of the upstream's NodeUserSettingRequest: Key, Value.
+                    const result = await postNodeJson(`${baseUrl()}/user/nodes/settings`, { Key: change.key, Value: change.value });
+                    if (!result.ok) {
+                        refused = result.status || -1;
+                        break;
+                    }
+
+                    written = true;
+                }
+
+                saveButton.disabled = false;
+                resetButton.disabled = false;
+                if (written) {
+                    await load();
+                }
+
+                showStatus(refused ? refusalText(refused) : done, !!refused);
+            }
+
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+
+                const wrong = fields.find(function (field) {
+                    const value = Number(field.input.value);
+                    return field.input.value === '' || !Number.isInteger(value) || value < field.minimum || value > field.maximum;
+                });
+                if (wrong) {
+                    showStatus(`${wrong.label}: choose ${wrong.minimum} to ${wrong.maximum} days.`, true);
+                    return;
+                }
+
+                const changes = fields
+                    .filter(function (field) { return Number(field.input.value) !== field.setting.Value; })
+                    .map(function (field) { return { key: field.setting.Key, value: Number(field.input.value) }; });
+                if (changes.length === 0) {
+                    showStatus('Nothing changed.');
+                    return;
+                }
+
+                write(changes, 'Saved.');
+            });
+
+            // No value returns a setting to its default.
+            resetButton.addEventListener('click', function () {
+                write(fields.map(function (field) { return { key: field.setting.Key, value: null }; }), 'Reset to the default.');
+            });
+
+            return form;
+        }
+
+        function refusalText(status) {
+            return status === 400 ? 'That value is outside the allowed range.'
+                : status === 403 ? 'Sign in with your password again to change this setting.'
+                    : status === 401 ? 'Sign in again to change settings.'
+                        : 'Saving failed. Try again later.';
+        }
+
+        load();
+    }
+
+    /**
+     * Wires the download page of DiGi Node (10 §7): the version, size and checksum of the current
+     * release, the periods of "What DiGi Node collects", and, away from Windows, the sentence that
+     * replaces the download button. Nothing about a release is typed into the page: when the relay
+     * does not answer, the page says so and shows no checksum.
+     *
+     * Expected hooks inside sectionId: [data-role="release"], [data-role="release-error"],
+     * [data-role="button"], [data-role="elsewhere"], [data-role="checksum"] (details) holding
+     * [data-role="sha256"] (input), [data-role="copy"] and [data-role="copy-message"], and any
+     * number of [data-setting="retention.…"] elements.
+     *
+     * @param {string} sectionId - The id of the element holding the download card.
+     */
+    function setupNodeDownload(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const releaseElement = section.querySelector('[data-role="release"]');
+        const errorElement = section.querySelector('[data-role="release-error"]');
+        const button = section.querySelector('[data-role="button"]');
+        const elsewhereElement = section.querySelector('[data-role="elsewhere"]');
+        const checksumElement = section.querySelector('[data-role="checksum"]');
+        const checksumField = section.querySelector('[data-role="sha256"]');
+        const copyButton = section.querySelector('[data-role="copy"]');
+        const copyMessage = section.querySelector('[data-role="copy-message"]');
+
+        // The installer runs on Windows only; a phone or a Mac is told where to open the page instead.
+        const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent || '';
+        if (button && elsewhereElement && !/windows/i.test(platform)) {
+            button.hidden = true;
+            elsewhereElement.hidden = false;
+        }
+
+        // The link "What DiGi Node collects" of the Nodes tab arrives at the opened table.
+        if (window.location.hash === '#collects') {
+            const collects = document.getElementById('collects');
+            if (collects) {
+                collects.open = true;
+                collects.scrollIntoView({ block: 'start' });
+            }
+        }
+
+        if (copyButton && checksumField) {
+            copyButton.addEventListener('click', async function () {
+                const copied = await copyFieldText(checksumField);
+                if (copyMessage) {
+                    copyMessage.textContent = copied ? 'Copied.' : 'The browser did not allow copying. The value is selected: press Ctrl+C.';
+                    copyMessage.hidden = false;
+                }
+            });
+        }
+
+        async function loadRelease() {
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/release`);
+            const release = (result.ok && result.data) || null;
+            if (!release || !release.Sha256) {
+                if (errorElement) {
+                    errorElement.hidden = false;
+                }
+
+                return;
+            }
+
+            if (releaseElement) {
+                const released = Date.parse(release.ReleasedAt);
+                releaseElement.textContent = [
+                    release.Version ? `Version ${release.Version}` : null,
+                    Number.isNaN(released) ? null : new Date(released).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+                    release.Size > 0 ? `${Math.round(release.Size / 1048576)} MB` : null,
+                    'Windows 11, 64-bit'
+                ].filter(Boolean).join(' \u00b7 ');
+                releaseElement.hidden = false;
+            }
+
+            if (checksumElement && checksumField) {
+                // Get-FileHash prints capitals.
+                checksumField.value = String(release.Sha256).toUpperCase();
+                checksumElement.hidden = false;
+            }
+        }
+
+        async function loadPeriods() {
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/settings`);
+            const settings = (result.ok && result.data && result.data.NodeSettingResults) || [];
+            for (const element of section.querySelectorAll('[data-setting]')) {
+                const setting = settings.find(function (item) { return item.Key === element.getAttribute('data-setting'); });
+                if (setting && Number.isFinite(setting.Value)) {
+                    element.textContent = `${setting.Value} days`;
+                }
+            }
+        }
+
+        loadRelease();
+        loadPeriods();
+    }
+
+    // On a phone the settings tab bar scrolls sideways; the tab of this page is brought into view.
+    function showActiveTab() {
+        const tab = document.querySelector('.settings-tab[aria-current="page"]');
+        if (tab && tab.parentElement) {
+            tab.parentElement.scrollLeft = tab.offsetLeft - tab.parentElement.offsetLeft;
+        }
+    }
+
     function setup() {
         setupHeader();
         setupKeepAlive();
+        showActiveTab();
     }
 
     if (document.readyState === 'loading') {
@@ -857,6 +4440,13 @@ const digiUser = (function () {
         setupLoginForm: setupLoginForm,
         setupAccessTokens: setupAccessTokens,
         setupSettingsForm: setupSettingsForm,
+        setupNodes: setupNodes,
+        setupNodePairing: setupNodePairing,
+        setupNodeJobs: setupNodeJobs,
+        setupNodeActivity: setupNodeActivity,
+        setupNodeBell: setupNodeBell,
+        setupNodeSettings: setupNodeSettings,
+        setupNodeDownload: setupNodeDownload,
         signIn: signIn
     };
 })();

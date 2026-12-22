@@ -49,6 +49,11 @@
     padding: 1rem 1rem 3rem;
 }
 
+/* Parts are hidden rather than removed; a display rule of these styles or of the host's must not bring one back. */
+.settings-panel [hidden] {
+    display: none !important;
+}
+
 .settings-card {
     background: var(--bg-card, #ffffff);
     border: 1px solid var(--border-color-card, #ddd);
@@ -230,4 +235,807 @@
         flex-direction: column;
         align-items: stretch;
     }
+}
+
+/* --- Nodes tab rows (created by user.js's setupNodes, setupNodeJobs, setupNodeActivity and
+   setupNodeSettings; the rows are built in script, so these class names are its wire too) --- */
+.digi-node-row,
+.digi-node-job,
+.digi-node-event,
+.digi-node-setting {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-row-head,
+.digi-node-job-head,
+.digi-node-event-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.digi-node-name {
+    font-weight: 600;
+    color: var(--text-dark, #333);
+}
+
+.digi-node-version,
+.digi-node-seen,
+.digi-node-event-time,
+.digi-node-event-actor,
+.digi-node-setting-range,
+.digi-node-setting-usage {
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
+}
+
+.digi-node-default {
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: var(--primary-light, #e1f0fe);
+    color: var(--primary-color, #0078d4);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.digi-node-spec {
+    margin: 0.25rem 0;
+    color: var(--text-muted, #666);
+    font-size: 0.9rem;
+}
+
+.digi-node-load {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.digi-node-load-label {
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
+}
+
+.digi-node-load-number {
+    min-width: 3.5rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The live load bar (D108): green below 60 %, amber from 60 %, red from 85 % of the processor.
+   A red bar is not an error - the status dot stays the only sign of a problem. */
+.digi-load-bar {
+    flex: 1;
+    max-width: 14rem;
+    height: 0.65rem;
+    border-radius: 999px;
+    background: var(--bg-table-zebra, #f0f0f0);
+    overflow: hidden;
+}
+
+.digi-load-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: #2e7d32;
+    transition: width 0.3s ease;
+}
+
+.digi-load-fill[data-level="elevated"] {
+    background: #f9a825;
+}
+
+.digi-load-fill[data-level="high"] {
+    background: #c62828;
+}
+
+/* The bar moves with the list's poll; under prefers-reduced-motion it only changes, never animates. */
+@media (prefers-reduced-motion: reduce) {
+    .digi-load-fill {
+        transition: none;
+    }
+}
+
+.digi-node-details {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--bg-table-zebra, #f8f9fa);
+    border-radius: 4px;
+}
+
+.digi-node-detail {
+    display: flex;
+    gap: 0.75rem;
+}
+
+.digi-node-detail-label {
+    min-width: 7rem;
+    color: var(--text-muted, #666);
+    font-weight: 600;
+}
+
+.digi-node-canrun-row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.digi-node-canrun-mark {
+    width: 1.25rem;
+    text-align: center;
+}
+
+/* --- Machines: status dot, row menu, specification, reserved budget --- */
+.digi-node-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.digi-node-card-head .settings-title {
+    margin: 0;
+}
+
+.digi-node-connect {
+    margin-top: 0.75rem;
+}
+
+.digi-node-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.digi-node-pairing-machine {
+    font-weight: 600;
+}
+
+/* The dot repeats the status text next to it (04 §3); it is never the only sign. */
+.digi-node-dot {
+    flex: none;
+    width: 0.7rem;
+    height: 0.7rem;
+    border: 2px solid #757575;
+    border-radius: 50%;
+    background: #757575;
+    box-sizing: border-box;
+}
+
+.digi-node-dot[data-status="2"] {
+    background: transparent;
+}
+
+.digi-node-dot[data-status="3"],
+.digi-node-dot[data-status="4"],
+.digi-node-dot[data-status="5"] {
+    border-color: #f9a825;
+    background: #f9a825;
+}
+
+.digi-node-dot[data-status="7"],
+.digi-node-dot[data-status="8"] {
+    border-color: #c62828;
+    background: #c62828;
+}
+
+.digi-node-dot[data-status="10"],
+.digi-node-dot[data-status="11"] {
+    border-color: #1565c0;
+    background: #1565c0;
+}
+
+.digi-node-dot[data-status="11"] {
+    animation: digi-node-pulse 1.6s ease-in-out infinite;
+}
+
+.digi-node-dot[data-status="12"] {
+    border-color: #2e7d32;
+    background: #2e7d32;
+}
+
+@keyframes digi-node-pulse {
+    50% {
+        opacity: 0.35;
+    }
+}
+
+.digi-node-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: auto;
+}
+
+.digi-node-icon {
+    min-width: 2rem;
+    min-height: 2rem;
+    padding: 0 0.35rem;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--text-muted, #666);
+    font: inherit;
+    font-size: 1.15rem;
+    line-height: 2rem;
+    text-align: center;
+    cursor: pointer;
+}
+
+.digi-node-icon:hover {
+    border-color: var(--border-color-card, #ddd);
+    background: var(--primary-light, #e1f0fe);
+}
+
+.digi-node-menu {
+    position: relative;
+}
+
+.digi-node-menu summary {
+    display: block;
+    list-style: none;
+}
+
+.digi-node-menu summary::-webkit-details-marker {
+    display: none;
+}
+
+.digi-node-menu-panel {
+    position: absolute;
+    right: 0;
+    z-index: 5;
+    width: 15rem;
+    padding: 0.75rem;
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 6px;
+    background: var(--bg-card, #ffffff);
+    box-shadow: var(--shadow-small, 0 2px 8px rgba(0, 0, 0, 0.15));
+}
+
+.digi-node-menu-hint {
+    margin: 0.5rem 0 0;
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
+}
+
+.digi-node-spec {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-spec-short {
+    display: none;
+}
+
+.digi-node-on-battery {
+    color: #8a5a00;
+    font-weight: 600;
+}
+
+.digi-node-as-of {
+    font-style: italic;
+}
+
+.digi-node-toggle {
+    margin-left: auto;
+}
+
+.digi-node-load-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+}
+
+.digi-node-load-line .digi-node-load {
+    flex: 1 1 16rem;
+    max-width: 22rem;
+}
+
+.digi-node-reserved {
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
+}
+
+.digi-node-detail-value {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-speed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.digi-node-speed .digi-load-bar {
+    display: block;
+    flex: 0 1 14rem;
+    width: 14rem;
+    background: var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-speed .digi-load-fill {
+    display: block;
+}
+
+.digi-load-fill[data-level="speed"] {
+    background: var(--primary-color, #0078d4);
+}
+
+/* --- Banners: what stays wrong until it is resolved --- */
+.digi-node-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid #f9a825;
+    border-radius: 8px;
+    background: #fff8e1;
+    color: #333;
+}
+
+.digi-node-banner span {
+    flex: 1 1 16rem;
+}
+
+/* --- Forms and filters of the Nodes tab --- */
+.settings-field-label textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 0.25rem;
+    padding: 0.5rem 0.6rem;
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 4px;
+    font-family: var(--font-mono, monospace);
+    font-weight: 400;
+}
+
+.digi-node-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+}
+
+.digi-node-filters .settings-field-label {
+    flex: 1 1 12rem;
+}
+
+.digi-node-event-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+.digi-node-notifications-open {
+    margin-top: 0.75rem;
+}
+
+/* --- Notification settings dialog --- */
+.digi-node-dialog {
+    box-sizing: border-box;
+    width: min(32rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.25rem;
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 8px;
+    background: var(--bg-card, #fff);
+    color: inherit;
+}
+
+.digi-node-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.4);
+}
+
+.digi-node-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+/* --- Phone: the tab bar scrolls instead of wrapping, rows collapse, labels stack above values (10 §5) --- */
+@media (max-width: 600px) {
+    .settings-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+    }
+
+    .settings-tab {
+        flex: none;
+    }
+
+    /* Dot, name and buttons on the first line; status and badge under the name. */
+    .digi-node-row .digi-node-row-head {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        column-gap: 0.5rem;
+        row-gap: 0;
+    }
+
+    .digi-node-row .digi-node-name {
+        grid-column: 2;
+        grid-row: 1;
+        overflow-wrap: anywhere;
+    }
+
+    .digi-node-row .digi-node-row-actions {
+        grid-column: 3;
+        grid-row: 1;
+    }
+
+    .digi-node-row .digi-node-status,
+    .digi-node-row .digi-node-default {
+        grid-column: 2;
+        justify-self: start;
+    }
+
+    .digi-node-row .digi-node-version,
+    .digi-node-row .digi-node-seen,
+    .digi-node-spec-full {
+        display: none;
+    }
+
+    .digi-node-spec-short {
+        display: inline;
+    }
+
+    .digi-node-detail {
+        flex-direction: column;
+        gap: 0;
+        margin-bottom: 0.4rem;
+    }
+
+    .digi-node-icon {
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        line-height: 2.75rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .digi-node-dot[data-status="11"] {
+        animation: none;
+    }
+}
+
+/* --- Run form --- */
+.digi-node-parameter {
+    margin-bottom: 0.75rem;
+}
+
+.digi-node-parameter .settings-field-label,
+.digi-node-county .settings-field-label {
+    margin-bottom: 0.25rem;
+}
+
+.digi-node-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+}
+
+.digi-node-chips,
+.digi-node-county-results,
+.digi-node-fit-list {
+    margin: 0 0 0.5rem;
+    padding: 0;
+    list-style: none;
+}
+
+.digi-node-chips {
+    margin-top: 0.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.digi-node-chips:empty,
+.digi-node-county-results:empty,
+.digi-node-fit-list:empty {
+    display: none;
+}
+
+.digi-node-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.25rem 0 0.75rem;
+    border-radius: 999px;
+    background: var(--primary-light, #e1f0fe);
+}
+
+.digi-node-county-results {
+    max-height: 14rem;
+    overflow-y: auto;
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 4px;
+}
+
+.digi-node-county-result {
+    display: block;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.75rem;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.digi-node-county-result:hover,
+.digi-node-county-result:focus-visible {
+    background: var(--primary-light, #e1f0fe);
+}
+
+.digi-node-fit-list {
+    color: var(--text-muted, #666);
+    font-size: 0.875rem;
+}
+
+.digi-node-reason {
+    margin: 0.5rem 0 0;
+    color: var(--text-muted, #666);
+    font-size: 0.875rem;
+}
+
+.digi-node-canrun-run {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--primary-color, #0078d4);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.digi-node-canrun-run:hover {
+    text-decoration: underline;
+}
+
+[data-role="run-message"] p {
+    margin: 0.5rem 0 0;
+}
+
+/* --- Job details --- */
+/* The arrow stays on the right of a long title instead of dropping below it. */
+.digi-node-job-head > span {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Errors and paths hold no place to break: they must not widen the page on a phone. */
+.digi-node-job-details {
+    min-width: 0;
+    margin-top: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-job-block {
+    margin-top: 0.75rem;
+}
+
+.digi-node-log {
+    max-height: 18rem;
+    margin: 0.25rem 0 0;
+    padding: 0.5rem 0.75rem;
+    overflow: auto;
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 4px;
+    font-size: 0.8125rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-job-result .json-tree {
+    margin-top: 0.25rem;
+}
+
+/* The shared tree is 360px high for its side panel; here it is as high as the result, up to a limit. */
+.digi-node-job-result .jt-body {
+    height: auto;
+    min-height: 0;
+    max-height: 20rem;
+}
+
+.digi-node-history {
+    margin: 0.25rem 0 0;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+
+/* --- Limits and storage --- */
+.digi-node-limits {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    column-gap: 1.5rem;
+}
+
+.digi-node-retention-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.digi-node-limits .digi-node-setting,
+.digi-node-retention .digi-node-setting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+}
+
+.digi-node-limits .digi-node-setting-key,
+.digi-node-retention .digi-node-setting-key {
+    min-width: 11rem;
+    font-weight: 600;
+}
+
+.digi-node-limits .digi-load-bar {
+    flex: 1 1 100%;
+    background: var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-limits .digi-load-fill {
+    height: 100%;
+}
+
+.digi-node-retention input {
+    width: 6rem;
+}
+
+.digi-node-notification {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: 0;
+    padding: 0.5rem 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-notification legend {
+    float: left;
+    width: 100%;
+    padding: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.digi-node-notification .digi-node-check {
+    font-weight: 400;
+}
+
+/* --- Download DiGi Node --- */
+.digi-node-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.digi-node-card-actions a:not(.gis-button) {
+    color: var(--primary-color, #0078d4);
+}
+
+.digi-node-release {
+    font-weight: 600;
+}
+
+.digi-node-steps {
+    margin: 0 0 1rem;
+    padding-left: 1.25rem;
+}
+
+.digi-node-steps li {
+    margin-bottom: 0.35rem;
+}
+
+.digi-node-download {
+    display: inline-block;
+}
+
+.digi-node-download[hidden] {
+    display: none;
+}
+
+.digi-node-elsewhere {
+    font-weight: 600;
+}
+
+.digi-node-details {
+    margin-top: 0.75rem;
+}
+
+.digi-node-details summary {
+    cursor: pointer;
+}
+
+.digi-node-checksum {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.digi-node-checksum input {
+    flex: 1;
+    min-width: 0;
+    font-family: monospace;
+    font-size: 0.85rem;
+}
+
+.digi-node-collects {
+    width: 100%;
+    margin-top: 0.5rem;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+.digi-node-collects th,
+.digi-node-collects td {
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+    text-align: left;
+    vertical-align: top;
+}
+
+.digi-node-collects tbody th {
+    font-weight: 600;
+}
+
+/* A phone has no room for four columns: each row becomes a block that names its values. */
+@media (max-width: 600px) {
+    .digi-node-collects thead {
+        display: none;
+    }
+
+    .digi-node-collects tr {
+        display: block;
+        padding: 0.5rem 0;
+        border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+    }
+
+    .digi-node-collects th,
+    .digi-node-collects td {
+        display: block;
+        padding: 0.1rem 0;
+        border: 0;
+    }
+
+    .digi-node-collects td::before {
+        content: attr(data-label) ": ";
+        color: var(--text-muted, #666);
+    }
+}
+
+/* --- The unread count on the Nodes tab, filled by the header's bell --- */
+.digi-node-tab-count {
+    display: inline-block;
+    min-width: 1.25rem;
+    margin-left: 0.4rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #c62828;
+    color: #fff;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.25rem;
+    text-align: center;
+}
+
+.digi-node-tab-count[hidden] {
+    display: none;
 }
