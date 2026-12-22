@@ -1039,3 +1039,101 @@
 .digi-node-tab-count[hidden] {
     display: none;
 }
+
+/* --- AI models card of the Integrations tab (rows built by user-models.js's setupUserModels) --- */
+.digi-model-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.digi-model-row {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-model-row:last-child {
+    border-bottom: none;
+}
+
+.digi-model-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.6rem;
+    overflow-wrap: anywhere;
+}
+
+.digi-model-detail,
+.digi-model-facts,
+.digi-model-testing {
+    color: var(--text-muted, #666);
+}
+
+.digi-model-facts {
+    margin: 0.35rem 0 0;
+    font-size: 0.875rem;
+}
+
+/* The host's .text-danger wins over the muted colour above. */
+.digi-model-facts.text-danger {
+    color: var(--danger-color, #c42b1c);
+}
+
+.digi-model-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+.digi-model-limit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+
+.digi-model-limit .settings-field-label {
+    flex: 1 1 14rem;
+    margin-bottom: 0;
+}
+
+.digi-model-limits {
+    margin: 1rem 0 0;
+    padding-left: 1.25rem;
+    color: var(--text-muted, #666);
+}
+
+.digi-model-dialog {
+    overflow-y: auto;
+}
+
+.digi-model-dialog .settings-field-label input[type="password"],
+.digi-model-dialog .settings-field-label input[type="text"],
+.digi-model-dialog .settings-field-label select {
+    min-width: 0;
+}
+
+.digi-model-dialog form > .gis-button {
+    margin-bottom: 0.75rem;
+}
+
+.digi-model-privacy {
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 4px;
+    padding: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.digi-model-privacy p {
+    margin: 0 0 0.5rem;
+}
+
+.digi-model-confirm {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+}
