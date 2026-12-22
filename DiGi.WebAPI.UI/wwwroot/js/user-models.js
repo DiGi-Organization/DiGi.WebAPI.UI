@@ -312,11 +312,16 @@
                 notes.set(id, { text: 'Test cancelled.', signIn: false, isError: false });
             } else if (result.ok) {
                 const outcome = testResults[result.data && result.data.TestResult];
-                notes.set(id, { text: outcome ? `Test finished: ${outcome}.` : 'Test finished.', signIn: false, isError: false });
+                // A long test has already answered 200 when it turns out that it cannot tell (a limit at the service).
+                notes.set(id, outcome
+                    ? { text: `Test finished: ${outcome}.`, signIn: false, isError: false }
+                    : { text: 'The test could not be completed. Try again later.', signIn: false, isError: true });
             } else if (result.status === 403) {
                 notes.set(id, { text: 'A test needs a fresh sign-in.', signIn: true, isError: true });
             } else if (result.status === 404) {
                 notes.set(id, { text: 'Testing is not available on this site yet.', signIn: false, isError: true });
+            } else if (result.status === 409) {
+                notes.set(id, { text: 'This model cannot be tested here. Enter its key again, or remove it and add it again.', signIn: false, isError: true });
             } else if (result.status === 429) {
                 notes.set(id, { text: 'Too many tests this hour. Try again later.', signIn: false, isError: true });
             } else {
@@ -637,7 +642,11 @@
                 return typeof name === 'string' && name.length > 0 && name.length <= modelNameLimit && !/[\u0000-\u001f\u007f-\u009f]/.test(name);
             });
 
-            if (!result.ok) {
+            if (result.status === 422) {
+                show(addMessage, 'The service refused this key.', true);
+            } else if (result.status === 429) {
+                show(addMessage, 'Too many tries this hour. Try again later.', true);
+            } else if (!result.ok) {
                 showFailure(addMessage, failureText(result.status, 'Reading the models'));
             } else if (names.length === 0) {
                 show(addMessage, 'The service offered no model for this key.', true);
