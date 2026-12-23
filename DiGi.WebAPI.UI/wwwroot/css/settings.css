@@ -143,6 +143,24 @@
     color: var(--text-muted, #666);
 }
 
+/* A tick box beside its label - the access-token choice of the password form. */
+.settings-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+    margin-bottom: 0.5rem;
+    font-weight: 600;
+    color: var(--text-dark, #333);
+}
+
+.settings-check input {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0;
+}
+
 /* --- Access-token card (Integrations tab) --- */
 .settings-token-secret {
     display: flex;
