@@ -94,13 +94,12 @@
                 signal: signal
             });
 
+            // A refusal is read too: the assistant's routes say why in it.
             let data = null;
-            if (response.ok) {
-                try {
-                    data = await response.json();
-                } catch (error) {
-                    data = null;
-                }
+            try {
+                data = await response.json();
+            } catch (error) {
+                data = null;
             }
 
             return { ok: response.ok, status: response.status, data: data };
@@ -112,6 +111,20 @@
             return { ok: false, status: 0, data: null };
         }
     }
+
+    // Why an assistant route refused, as its { Reason, Message } says it; the relay's refusals carry neither.
+    function refusalMessage(result) {
+        const message = result.data && result.data.Message;
+        return typeof message === 'string' ? message : '';
+    }
+
+    // A test that could not tell names the kind of the service's answer instead of a result.
+    function isServiceLimit(result) {
+        const reason = result.data && result.data.Reason;
+        return reason === 'LimitReached' || reason === 'TooManyRequests';
+    }
+
+    const serviceLimitText = 'The service asks to wait, or the account there has no credit left.';
 
     function setupUserModels(sectionId) {
         const section = document.getElementById(sectionId);
@@ -157,6 +170,7 @@
         const newKeyInput = part('new-key');
         const keyMessage = part('key-message');
         const keyCancel = part('key-cancel');
+        const keySaveButton = keyForm.querySelector('button[type="submit"]');
 
         const state = {
             models: { ok: false, status: 0, data: null },
@@ -315,9 +329,13 @@
                 // A long test has already answered 200 when it turns out that it cannot tell (a limit at the service).
                 notes.set(id, outcome
                     ? { text: `Test finished: ${outcome}.`, signIn: false, isError: false }
-                    : { text: 'The test could not be completed. Try again later.', signIn: false, isError: true });
+                    : { text: isServiceLimit(result) ? serviceLimitText : 'The test could not be completed. Try again later.', signIn: false, isError: true });
             } else if (result.status === 403) {
                 notes.set(id, { text: 'A test needs a fresh sign-in.', signIn: true, isError: true });
+            } else if (refusalMessage(result)) {
+                notes.set(id, { text: refusalMessage(result), signIn: false, isError: true });
+            } else if (isServiceLimit(result)) {
+                notes.set(id, { text: serviceLimitText, signIn: false, isError: true });
             } else if (result.status === 404) {
                 notes.set(id, { text: 'Testing is not available on this site yet.', signIn: false, isError: true });
             } else if (result.status === 409) {
@@ -361,12 +379,13 @@
                 return null;
             }
 
-            const provider = providers.find(function (item) { return item.Name === configuration.DefaultProviderName; }) || providers[0];
+            const provider = providers.find(function (item) { return item.Name === configuration.DefaultProviderName; }) || (providers.length === 1 ? providers[0] : null);
             const own = models().find(function (item) { return item.IsDefault; });
 
             const row = element('li', 'digi-model-row');
             const head = element('div', 'digi-model-head');
             head.append(element('strong', '', 'DiGi'));
+            // With an own default the host names that one as its default, so DiGi's model is known only when it is the one DiGi offers.
             if (provider) {
                 head.append(element('span', 'digi-model-detail', shortened(provider.DisplayName || provider.Name)));
             }
@@ -386,7 +405,7 @@
             return row;
         };
 
-        const modelRow = function (model) {
+        const modelRow = function (model, hasDigiRow) {
             const isCloud = model.Kind === kindCloud;
             const row = element('li', 'digi-model-row');
 
@@ -438,6 +457,11 @@
                     actions.append(button('Set as default', function () { changeDefault(model.Id, true); }));
                 }
 
+                // The DiGi row clears an own default; where there is none, the default's own row does.
+                if (model.IsDefault && !hasDigiRow) {
+                    actions.append(button('Remove default', function () { changeDefault(model.Id, false); }));
+                }
+
                 if (!isUnusable) {
                     actions.append(button('Test', function () { askAndTest(model); }));
                     if (isCloud) {
@@ -472,7 +496,7 @@
             }
 
             for (const model of models()) {
-                rows.push(modelRow(model));
+                rows.push(modelRow(model, !!digi));
             }
 
             listElement.replaceChildren(...rows);
@@ -647,7 +671,9 @@
                 return typeof name === 'string' && name.length > 0 && name.length <= modelNameLimit && !/[\u0000-\u001f\u007f-\u009f]/.test(name);
             });
 
-            if (result.status === 422) {
+            if (!result.ok && result.status !== 403 && refusalMessage(result)) {
+                show(addMessage, refusalMessage(result), true);
+            } else if (result.status === 422) {
                 show(addMessage, 'The service refused this key.', true);
             } else if (result.status === 429) {
                 show(addMessage, 'Too many tries this hour. Try again later.', true);
@@ -732,12 +758,15 @@
             event.preventDefault();
             // Kept here: closing the dialog while the request runs forgets keyRow.
             const row = keyRow;
-            if (!row) {
+            if (!row || keySaveButton.disabled) {
                 return;
             }
 
             show(keyMessage, '', false);
+            // One send per press: Enter does nothing either while the button is disabled.
+            keySaveButton.disabled = true;
             const result = await post(`${baseUrl()}/user/models/update`, { id: row.Id, name: row.Name, model: row.Model, key: newKeyInput.value });
+            keySaveButton.disabled = false;
             const isOpen = keyRow === row && keyDialog.open;
             if (!result.ok) {
                 const failure = result.status === 400
