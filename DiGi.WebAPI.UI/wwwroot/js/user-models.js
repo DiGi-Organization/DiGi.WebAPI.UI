@@ -290,9 +290,10 @@
         };
 
         const remove = async function (model) {
-            // TODO [OwnModelRules]: when AI permission rules exist (DiGi-Organization/DiGi.Node#20), this asks with the
-            // rules that began with the model, offers "Delete these rules too" (chosen beforehand), and warns in the
-            // mode "Automatic on my machines". Remove this marker when both are here.
+            // TODO [OwnModelRules]: DiGi-Organization/DiGi.User.WebAPI.UI#11, once AI permission rules exist
+            // (DiGi-Organization/DiGi.Node#20), makes this ask with the rules that began with the model and offer "Delete
+            // these rules too" (chosen beforehand), and makes adding a model warn in the mode "Automatic on my machines".
+            // Remove this marker when both are here.
             if (!window.confirm(`Remove the model "${model.Name || model.Model}"? Its stored key is deleted with it.`)) {
                 return;
             }
@@ -317,8 +318,7 @@
             notes.delete(id);
             renderList();
 
-            // TODO [OwnModelRoutes]: harness/harnesschat/models/{id}/test is DiGi-Organization/DiGi.Harness.WebAPI#5.
-            // Remove this marker, here and at the other two routes, when a host serves all three.
+            // The harness/harnesschat routes of this script come from a host with the assistant; another host answers 404.
             const result = await post(`${baseUrl()}/harness/harnesschat/models/${encodeURIComponent(id)}/test`, {}, controller.signal);
             tests.delete(id);
 
@@ -572,7 +572,6 @@
                     read(`${baseUrl()}/user/models`),
                     read(`${baseUrl()}/user/assistant/settings`),
                     read(`${baseUrl()}/user/nodes`),
-                    // TODO [OwnModelRoutes]: DiGi-Organization/DiGi.Harness.WebAPI#5 serves the services (see runTest).
                     read(`${baseUrl()}/harness/harnesschat/services`),
                     read(`${baseUrl()}/harness/harnesschat/configuration`)
                 ]);
@@ -661,7 +660,6 @@
             show(addMessage, 'Asking the service for its models\u2026', false);
             fetchModelsButton.disabled = true;
 
-            // TODO [OwnModelRoutes]: DiGi-Organization/DiGi.Harness.WebAPI#5 serves the models of a key (see runTest).
             const result = await post(`${baseUrl()}/harness/harnesschat/models/available`, { provider: serviceSelect.value, key: keyInput.value.trim() });
             if (sequence !== fetchSequence || !addDialog.open) {
                 return;
