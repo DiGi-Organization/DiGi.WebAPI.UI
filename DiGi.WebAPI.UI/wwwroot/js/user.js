@@ -954,8 +954,9 @@ const digiUser = (function () {
 
     /**
      * Exchanges the token when it is within the lead time of expiring and the visitor has been active, then
-     * schedules the next check. A refused exchange is left to fetchWithAuth, which signs
-     * out on the next 401 if the session is refused.
+     * schedules the next check. A failed exchange is tried again a minute later, while the token is still valid:
+     * the server keeps the cookie unless the service refuses the token. Signing out is left to fetchWithAuth,
+     * which does it on the next 401 if the session is refused.
      */
     async function keepAlive() {
         if (!isLoggedIn()) {
@@ -974,10 +975,17 @@ const digiUser = (function () {
         const active = Date.now() - lastActivity < activeWindow;
 
         if (Date.now() >= due && active && Date.now() < expiresAt) {
-            if (await refresh()) {
-                expiresAt = await readExpiresAt();
-            } else {
-                return;
+            let renewed = false;
+
+            try {
+                renewed = await refresh();
+            } catch (error) {
+                console.error('Error renewing the session:', error);
+            }
+
+            if (renewed) {
+                // A read that fails keeps the old expiry, so the next round renews and reads again.
+                expiresAt = (await readExpiresAt()) ?? expiresAt;
             }
         }
 
