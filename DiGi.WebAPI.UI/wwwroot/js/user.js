@@ -1220,6 +1220,22 @@ const digiUser = (function () {
     }
 
     /**
+     * The sentence a refused settings write shows, by the status the relay answered (24 §6).
+     *
+     * Shared by the "Limits and storage" card and the notification settings dialog: both write one
+     * setting through user/nodes/settings and are refused with the same statuses.
+     *
+     * @param {number} status - The status the write was refused with, or 0 when it never reached the server.
+     * @returns {string} The sentence to show.
+     */
+    function refusalText(status) {
+        return status === 400 ? 'That value is outside the allowed range.'
+            : status === 403 ? 'Sign in with your password again to change this setting.'
+                : status === 401 ? 'Sign in again to change settings.'
+                    : 'Saving failed. Try again later.';
+    }
+
+    /**
      * Polls one section the way 10 §2.3 asks: one round at a time, the next one scheduled only when the
      * previous one finished, nothing while the tab is hidden, and after two failures in a row the section
      * says "Reconnecting" and backs off to 30 seconds with the last data kept on screen.
@@ -3584,12 +3600,15 @@ const digiUser = (function () {
 
     /**
      * Wires the "Notification settings" dialog of the Activity section: where each category of event
-     * also goes. The preferences are read when the dialog opens and written as a whole.
+     * also goes, and how long a job may wait before "cannot start" is reported (24 §3). The
+     * preferences are read when the dialog opens and written as a whole; the minutes are one setting
+     * of user/nodes/settings, read with them, written only when they changed and reset to the default
+     * with their own button. The server owns the range and refuses a value outside it.
      *
      * Expected hooks inside the section: [data-role="notifications-open"] (button),
      * [data-role="notifications-dialog"] (dialog) holding [data-role="notifications"],
-     * [data-role="notifications-message"], [data-role="notifications-save"] and
-     * [data-role="notifications-close"] (buttons).
+     * [data-role="notifications-message"], [data-role="notifications-save"],
+     * [data-role="notifications-reset"] (optional) and [data-role="notifications-close"] (buttons).
      *
      * @param {HTMLElement} section - The Activity section.
      */
@@ -3599,13 +3618,19 @@ const digiUser = (function () {
         const element = section.querySelector('[data-role="notifications"]');
         const messageElement = section.querySelector('[data-role="notifications-message"]');
         const saveButton = section.querySelector('[data-role="notifications-save"]');
+        const resetButton = section.querySelector('[data-role="notifications-reset"]');
         const closeButton = section.querySelector('[data-role="notifications-close"]');
         if (!openButton || !dialog || !element || !saveButton) {
             return;
         }
 
+        const settingKey = 'notify.cannotStartMinutes';
+
         // The preferences on screen; null while they could not be read, so nothing is written over them.
         let preferences = null;
+        // The setting behind the minutes field; null while it could not be read or the upstream does not
+        // answer the key, so its row is not offered either.
+        let setting = null;
 
         function say(message, isError) {
             if (messageElement) {
@@ -3613,6 +3638,69 @@ const digiUser = (function () {
                 messageElement.classList.toggle('text-danger', !!isError);
                 messageElement.hidden = !message;
             }
+        }
+
+        // The reset button only makes sense while the minutes field is on screen.
+        function setResetDisabled(disabled) {
+            if (resetButton) {
+                resetButton.disabled = disabled;
+            }
+        }
+
+        // The range a user may pick from, as the server gave it (24 §6): down to the user minimum, up to
+        // the maximum. Allowed is deliberately not the cap here - for a free choice it is the default,
+        // which would close the field at the default.
+        function settingRange() {
+            if (!setting) {
+                return null;
+            }
+
+            return {
+                minimum: Number.isFinite(setting.UserMinimum) ? setting.UserMinimum : setting.Minimum,
+                maximum: setting.Maximum
+            };
+        }
+
+        // The minutes field (24 §3): its label, value and range all come from the setting the server
+        // answered - the page owns no limit of its own.
+        function settingRow() {
+            const range = settingRange();
+            if (!setting || !range) {
+                return null;
+            }
+
+            const row = createNodeElement('div', 'digi-node-setting');
+            row.setAttribute('data-setting', setting.Key);
+
+            const label = createNodeElement('label', 'digi-node-setting-key');
+            label.textContent = 'Say that a job cannot start after';
+
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.step = '1';
+            input.min = String(range.minimum);
+            input.max = String(range.maximum);
+            input.value = Number.isFinite(setting.Value) ? String(setting.Value) : '';
+            input.id = `setting-${setting.Key.replace('.', '-')}`;
+            label.htmlFor = input.id;
+
+            const span = createNodeElement('span', 'digi-node-setting-range');
+            span.textContent = `minutes (${range.minimum}\u2013${range.maximum})`;
+
+            row.append(label, input, span);
+            return row;
+        }
+
+        // Re-reads the setting so the field shows what counts now (24 §6). A failed read is dropped:
+        // the value already written stays on screen rather than being written back to the old one.
+        async function reloadSetting() {
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/settings`);
+            if (!result.ok || !result.data) {
+                return;
+            }
+
+            const settings = result.data.NodeSettingResults || [];
+            setting = settings.find(function (item) { return item.Key === settingKey; }) || null;
         }
 
         function show() {
@@ -3643,30 +3731,57 @@ const digiUser = (function () {
 
                 element.appendChild(line);
             }
+
+            const row = settingRow();
+            if (row) {
+                element.appendChild(row);
+            }
         }
 
         openButton.addEventListener('click', async function () {
             preferences = null;
+            setting = null;
             saveButton.disabled = true;
+            setResetDisabled(true);
             element.textContent = 'Loading\u2026';
             say('');
             dialog.showModal();
 
-            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/notifications`);
-            if (!result.ok || !result.data) {
+            // The categories and the minutes value live on two routes; both must answer, or nothing is
+            // offered - a half-read dialog would write over what it could not see.
+            const [notificationsResult, settingsResult] = await Promise.all([
+                fetchNodeJson(`${baseUrl()}/user/nodes/notifications`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/settings`)
+            ]);
+            if (!notificationsResult.ok || !notificationsResult.data || !settingsResult.ok || !settingsResult.data) {
                 element.textContent = '';
                 say('The notification settings could not be loaded. Close and try again.', true);
                 return;
             }
 
-            preferences = result.data.NodeNotificationPreferences || [];
+            preferences = notificationsResult.data.NodeNotificationPreferences || [];
+            const settings = settingsResult.data.NodeSettingResults || [];
+            setting = settings.find(function (item) { return item.Key === settingKey; }) || null;
+
             saveButton.disabled = false;
+            setResetDisabled(!setting);
             show();
         });
 
         saveButton.addEventListener('click', async function () {
             if (!preferences) {
                 return;
+            }
+
+            // The minutes field is refused here with the range the server gave, before anything is written.
+            const range = settingRange();
+            const minutes = setting ? element.querySelector(`[data-setting="${settingKey}"] input`) : null;
+            if (minutes && range) {
+                const value = Number(minutes.value);
+                if (minutes.value === '' || !Number.isInteger(value) || value < range.minimum || value > range.maximum) {
+                    say(`Say that a job cannot start after: choose ${range.minimum} to ${range.maximum} minutes.`, true);
+                    return;
+                }
             }
 
             const body = {
@@ -3678,10 +3793,12 @@ const digiUser = (function () {
             };
 
             saveButton.disabled = true;
+            setResetDisabled(true);
             say('');
             const result = await postNodeJson(`${baseUrl()}/user/nodes/notifications`, body);
-            saveButton.disabled = false;
             if (!result.ok) {
+                saveButton.disabled = false;
+                setResetDisabled(!setting);
                 say('Saving failed. Try again.', true);
                 return;
             }
@@ -3689,11 +3806,59 @@ const digiUser = (function () {
             // The server answers what counts now.
             if (result.data && result.data.NodeNotificationPreferences) {
                 preferences = result.data.NodeNotificationPreferences;
-                show();
             }
 
+            // The one setting, only when it changed: the upstream takes one key at a time and the first
+            // refusal stops the round (24 §6). What it accepted stands, so the field keeps that value
+            // even when the re-read below does not answer.
+            if (setting && minutes && Number(minutes.value) !== setting.Value) {
+                const written = Number(minutes.value);
+                const settingResult = await postNodeJson(`${baseUrl()}/user/nodes/settings`, { Key: setting.Key, Value: written });
+                if (!settingResult.ok) {
+                    saveButton.disabled = false;
+                    setResetDisabled(!setting);
+                    say(refusalText(settingResult.status), true);
+                    return;
+                }
+
+                setting.Value = written;
+                await reloadSetting();
+            }
+
+            saveButton.disabled = false;
+            setResetDisabled(!setting);
+            show();
             say('Saved.');
         });
+
+        // No value returns the setting to its default; the upstream deletes the row (24 §6).
+        if (resetButton) {
+            resetButton.addEventListener('click', async function () {
+                if (!setting) {
+                    return;
+                }
+
+                resetButton.disabled = true;
+                saveButton.disabled = true;
+                say('');
+
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/settings`, { Key: setting.Key, Value: null });
+                if (!result.ok) {
+                    resetButton.disabled = false;
+                    saveButton.disabled = false;
+                    say(refusalText(result.status), true);
+                    return;
+                }
+
+                setting.Value = setting.DefaultValue;
+                await reloadSetting();
+
+                resetButton.disabled = !setting;
+                saveButton.disabled = false;
+                show();
+                say('Reset to the default.');
+            });
+        }
 
         if (closeButton) {
             closeButton.addEventListener('click', function () { dialog.close(); });
@@ -4476,13 +4641,6 @@ const digiUser = (function () {
             });
 
             return form;
-        }
-
-        function refusalText(status) {
-            return status === 400 ? 'That value is outside the allowed range.'
-                : status === 403 ? 'Sign in with your password again to change this setting.'
-                    : status === 401 ? 'Sign in again to change settings.'
-                        : 'Saving failed. Try again later.';
         }
 
         load();

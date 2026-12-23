@@ -662,6 +662,25 @@
     margin-top: 1rem;
 }
 
+/* The minutes field of the dialog (24 §3): one number with the range the server gave, laid out like
+   the rows of the Limits and storage card. */
+.digi-node-dialog .digi-node-setting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    margin-top: 0.5rem;
+}
+
+.digi-node-dialog .digi-node-setting-key {
+    min-width: 11rem;
+    font-weight: 600;
+}
+
+.digi-node-dialog .digi-node-setting input {
+    width: 6rem;
+}
+
 /* --- Phone: the tab bar scrolls instead of wrapping, rows collapse, labels stack above values (10 §5) --- */
 @media (max-width: 600px) {
     .settings-tabs {
