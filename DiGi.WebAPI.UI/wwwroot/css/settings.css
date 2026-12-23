@@ -10,12 +10,17 @@
    when a host does not load that sheet.
    ========================================================================== */
 
-/* --- Tab bar: a row of links, aria-current="page" on the active one (no JavaScript state) --- */
+/* --- Tab bar: a row of links, aria-current="page" on the active one (no JavaScript state). It is as wide as the
+   cards below it; the gap above it leaves room for the host's header toggle. --- */
 .settings-tabs {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     gap: 0.25rem;
-    margin: 0 0 1.25rem;
+    box-sizing: border-box;
+    width: calc(100% - 2rem);
+    max-width: 58rem;
+    margin: 1.75rem auto 1.25rem;
     padding: 0;
     border-bottom: 1px solid var(--border-color-light, #e0e0e0);
 }
@@ -38,15 +43,16 @@
 
 .settings-tab[aria-current="page"] {
     color: var(--primary-color, #0078d4);
-    background: var(--bg-card, #ffffff);
     border-bottom-color: var(--primary-color, #0078d4);
 }
 
-/* --- Page container and cards --- */
+/* --- Page container and cards: every card of every tab has the one width --- */
 .settings-panel {
+    box-sizing: border-box;
+    width: 100%;
     max-width: 60rem;
     margin: 0 auto;
-    padding: 1rem 1rem 3rem;
+    padding: 0 1rem 3rem;
 }
 
 /* Parts are hidden rather than removed; a display rule of these styles or of the host's must not bring one back. */
@@ -63,62 +69,171 @@
     margin-bottom: 1.25rem;
 }
 
-.settings-card-narrow {
-    max-width: 34rem;
-}
-
 .settings-title {
     margin: 0 0 0.75rem;
     font-size: 1.25rem;
+    line-height: 1.75rem;
+    color: var(--text-dark, #333);
+}
+
+.settings-subtitle {
+    margin: 1.5rem 0 0.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
+    font-size: 1rem;
     color: var(--text-dark, #333);
 }
 
 .settings-card-text {
-    margin: 0 0 1rem;
+    margin: -0.4rem 0 1.25rem;
+    color: var(--text-muted, #666);
+    font-size: 0.925rem;
+    line-height: 1.45;
+}
+
+.settings-card-text a {
+    color: var(--primary-color, #0078d4);
+    white-space: nowrap;
+}
+
+/* The title of a card on the left, its own actions on the right. */
+.settings-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0 1.5rem;
+}
+
+.settings-card-head > div:first-child:not(.settings-card-actions) {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.settings-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.settings-empty {
+    margin: 0;
     color: var(--text-muted, #666);
 }
 
-/* --- Hero card of the Account tab --- */
-.settings-hero-card {
-    text-align: center;
+/* --- Buttons: one filled button per card says what the card is for (.gis-button). Everything else is
+   .gis-button-secondary of digi-web.css, and what takes something away is outlined in red. --- */
+.settings-panel .gis-button {
+    justify-content: center;
+    white-space: nowrap;
+}
+
+.settings-panel .gis-button-secondary {
+    background-color: var(--bg-card, #ffffff);
+}
+
+.settings-panel .settings-button-danger {
+    background-color: var(--bg-card, #ffffff);
+    border-color: var(--border-color, #ccc);
+    color: var(--danger-color, #dc3545);
+}
+
+.settings-panel .settings-button-danger:hover {
+    background-color: var(--danger-color, #dc3545);
+    border-color: var(--danger-color, #dc3545);
+    color: #fff;
+}
+
+/* digi-web.css greys out the filled button only. */
+.settings-panel .gis-button-secondary:disabled,
+.settings-panel .settings-button-danger:disabled {
+    background-color: var(--bg-card, #ffffff);
+    border-color: var(--border-color-light, #e0e0e0);
+    color: var(--text-gray-light, #999);
+}
+
+.settings-panel .gis-button:focus-visible,
+.digi-node-icon:focus-visible {
+    outline: 2px solid var(--primary-color, #0078d4);
+    outline-offset: 2px;
+}
+
+/* The buttons that end a form. */
+.settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 1.25rem;
+}
+
+.settings-more {
+    display: flex;
+    justify-content: center;
+    margin-top: 1rem;
+}
+
+.settings-more:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
+/* --- Head of the Account card --- */
+.settings-hero {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.settings-hero > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.settings-hero .settings-title,
+.settings-hero .settings-card-text {
+    margin: 0;
 }
 
 .settings-hero-icon {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    background: var(--primary-light, #e1f0fe);
     color: var(--primary-color, #0078d4);
-    margin-bottom: 0.5rem;
 }
 
-.settings-hero-icon svg {
-    vertical-align: middle;
-}
-
-.settings-title-hero {
-    margin: 0 0 0.5rem;
-    font-size: 1.75rem;
-    color: var(--text-dark, #333);
-}
-
-.settings-hero-text {
-    color: var(--text-muted, #666);
-    margin: 0 0 1.25rem;
+/* --- Fields beside each other, as many as fit --- */
+.settings-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    column-gap: 1rem;
 }
 
 /* --- Stacked label over a full-width field --- */
 .settings-field-label {
     display: block;
+    font-size: 0.925rem;
     font-weight: 600;
     color: var(--text-dark, #333);
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.9rem;
 }
 
 .settings-field-label input,
 .settings-field-label select {
     display: block;
     width: 100%;
+    height: 2.4rem;
     box-sizing: border-box;
-    margin-top: 0.25rem;
-    padding: 0.5rem 0.6rem;
+    margin-top: 0.3rem;
+    padding: 0.4rem 0.6rem;
     font: inherit;
+    font-weight: 400;
     color: var(--text-dark, #333);
     background: var(--bg-card, #ffffff);
     border: 1px solid var(--border-color, #ccc);
@@ -126,7 +241,8 @@
 }
 
 .settings-field-label input:focus,
-.settings-field-label select:focus {
+.settings-field-label select:focus,
+.settings-input:focus {
     outline: none;
     border-color: var(--primary-color, #0078d4);
     box-shadow: 0 0 0 2px var(--primary-light, #e1f0fe);
@@ -138,8 +254,9 @@
 
 /* Plain-words explanation under a field - the scope choice of the Integrations tab. */
 .settings-field-hint {
-    margin: -0.25rem 0 1rem;
-    font-size: 0.875rem;
+    margin: -0.4rem 0 1rem;
+    font-size: 0.85rem;
+    line-height: 1.45;
     color: var(--text-muted, #666);
 }
 
@@ -150,8 +267,14 @@
     gap: 0.5rem;
     min-height: 2rem;
     margin-bottom: 0.5rem;
+    font-size: 0.925rem;
     font-weight: 600;
     color: var(--text-dark, #333);
+}
+
+/* Under the words of the box, not under the box. */
+.settings-check-hint {
+    margin-left: 1.6rem;
 }
 
 .settings-check input {
@@ -182,12 +305,6 @@
     font-family: var(--font-mono, monospace);
 }
 
-.settings-token-heading {
-    margin: 1.5rem 0 0.5rem;
-    font-size: 1rem;
-    color: var(--text-dark, #333);
-}
-
 .settings-token-list {
     list-style: none;
     margin: 0;
@@ -200,13 +317,26 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.6rem 0;
+    gap: 0.75rem 1rem;
+    padding: 0.75rem 0;
     border-bottom: 1px solid var(--border-color-light, #e0e0e0);
 }
 
 .settings-token-list .gis-token-item:last-child {
     border-bottom: none;
+    padding-bottom: 0;
+}
+
+.settings-token-list .gis-token-item > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.settings-token-list .gis-token-detail {
+    display: block;
+    margin-top: 0.15rem;
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
 }
 
 .settings-token-help {
@@ -242,7 +372,11 @@
 /* --- Phone --- */
 @media (max-width: 600px) {
     .settings-panel {
-        padding: 0.75rem 0.75rem 2rem;
+        padding: 0 0.75rem 2rem;
+    }
+
+    .settings-tabs {
+        width: calc(100% - 1.5rem);
     }
 
     .settings-card {
@@ -261,17 +395,51 @@
 .digi-node-job,
 .digi-node-event,
 .digi-node-setting {
-    padding: 0.75rem 0;
+    padding: 0.9rem 0;
     border-bottom: 1px solid var(--border-color-light, #e0e0e0);
 }
 
+/* The card ends the list, so the last row draws no line of its own. */
+.settings-rows > :last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
 .digi-node-row-head,
-.digi-node-job-head,
 .digi-node-event-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.25rem 0.6rem;
+}
+
+.digi-node-job-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+/* What a row is about on the left, its buttons on one right edge. */
+.digi-node-event {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+}
+
+.digi-node-event-body {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-event-head {
+    margin-top: 0.15rem;
+}
+
+.digi-node-event-actor::before {
+    content: "\00b7";
+    margin-right: 0.6rem;
 }
 
 .digi-node-name {
@@ -284,7 +452,9 @@
 .digi-node-event-time,
 .digi-node-event-actor,
 .digi-node-setting-range,
-.digi-node-setting-usage {
+.digi-node-status,
+.digi-node-job-state,
+.digi-node-job-message {
     color: var(--text-muted, #666);
     font-size: 0.85rem;
 }
@@ -296,12 +466,6 @@
     color: var(--primary-color, #0078d4);
     font-size: 0.8rem;
     font-weight: 600;
-}
-
-.digi-node-spec {
-    margin: 0.25rem 0;
-    color: var(--text-muted, #666);
-    font-size: 0.9rem;
 }
 
 .digi-node-load {
@@ -316,8 +480,7 @@
 }
 
 .digi-node-load-number {
-    min-width: 3.5rem;
-    text-align: right;
+    font-size: 0.85rem;
     font-variant-numeric: tabular-nums;
 }
 
@@ -326,9 +489,9 @@
 .digi-load-bar {
     flex: 1;
     max-width: 14rem;
-    height: 0.65rem;
+    height: 0.4rem;
     border-radius: 999px;
-    background: var(--bg-table-zebra, #f0f0f0);
+    background: var(--border-color-light, #e0e0e0);
     overflow: hidden;
 }
 
@@ -356,21 +519,30 @@
 }
 
 .digi-node-details {
-    margin-top: 0.5rem;
-    padding: 0.5rem 0.75rem;
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
     background: var(--bg-table-zebra, #f8f9fa);
+    border: 1px solid var(--border-color-light, #e0e0e0);
     border-radius: 4px;
+    font-size: 0.9rem;
 }
 
 .digi-node-detail {
     display: flex;
     gap: 0.75rem;
+    padding: 0.15rem 0;
 }
 
 .digi-node-detail-label {
     min-width: 7rem;
     color: var(--text-muted, #666);
     font-weight: 600;
+}
+
+.digi-node-canrun-title {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
 }
 
 .digi-node-canrun-row {
@@ -384,28 +556,6 @@
 }
 
 /* --- Machines: status dot, row menu, specification, reserved budget --- */
-.digi-node-card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-}
-
-.digi-node-card-head .settings-title {
-    margin: 0;
-}
-
-.digi-node-connect {
-    margin-top: 0.75rem;
-}
-
-.digi-node-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-}
-
 .digi-node-pairing-machine {
     font-weight: 600;
 }
@@ -461,23 +611,33 @@
 
 .digi-node-row-actions {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 0.25rem;
     margin-left: auto;
 }
 
+.digi-node-row-actions .gis-button {
+    margin-right: 0.25rem;
+}
+
+/* Every icon button is the same square, whatever it holds. */
 .digi-node-icon {
-    min-width: 2rem;
-    min-height: 2rem;
-    padding: 0 0.35rem;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
     border: 1px solid transparent;
     border-radius: 4px;
     background: none;
     color: var(--text-muted, #666);
     font: inherit;
     font-size: 1.15rem;
-    line-height: 2rem;
-    text-align: center;
+    line-height: 1;
     cursor: pointer;
 }
 
@@ -486,12 +646,25 @@
     background: var(--primary-light, #e1f0fe);
 }
 
+.digi-node-delete:hover {
+    border-color: var(--danger-color, #dc3545);
+    background: none;
+    color: var(--danger-color, #dc3545);
+}
+
+.digi-node-toggle svg {
+    transition: transform 0.2s ease;
+}
+
+.digi-node-toggle[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+}
+
 .digi-node-menu {
     position: relative;
 }
 
 .digi-node-menu summary {
-    display: block;
     list-style: none;
 }
 
@@ -521,8 +694,18 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.25rem 0.5rem;
+    margin-top: 0.25rem;
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
     overflow-wrap: anywhere;
+}
+
+/* Everything under a machine's name starts where the name does, past the dot. */
+.digi-node-spec,
+.digi-node-load-line,
+.digi-node-row > .digi-node-details {
+    margin-left: 1.3rem;
 }
 
 .digi-node-spec-short {
@@ -538,20 +721,21 @@
     font-style: italic;
 }
 
-.digi-node-toggle {
-    margin-left: auto;
-}
-
 .digi-node-load-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem 1rem;
+    gap: 0.25rem 1.5rem;
+    margin-top: 0.5rem;
 }
 
 .digi-node-load-line .digi-node-load {
-    flex: 1 1 16rem;
-    max-width: 22rem;
+    flex: 0 1 20rem;
+}
+
+/* As wide for "9 %" as for "100 %", so what follows stands in one column. */
+.digi-node-load-line .digi-node-load-number {
+    min-width: 3rem;
 }
 
 .digi-node-reserved {
@@ -618,25 +802,12 @@
     font-weight: 400;
 }
 
-.digi-node-filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 1rem;
-}
-
-.digi-node-filters .settings-field-label {
-    flex: 1 1 12rem;
-}
-
 .digi-node-event-actions {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 0.5rem;
-    margin-top: 0.25rem;
-}
-
-.digi-node-notifications-open {
-    margin-top: 0.75rem;
 }
 
 /* --- Notification settings dialog --- */
@@ -662,23 +833,39 @@
     margin-top: 1rem;
 }
 
-/* The minutes field of the dialog (24 §3): one number with the range the server gave, laid out like
-   the rows of the Limits and storage card. */
-.digi-node-dialog .digi-node-setting {
+/* One number with the range the server gave: the two times under Limits and storage, and the minutes of the
+   dialog (24 §3). */
+.digi-node-setting {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem 0.75rem;
-    margin-top: 0.5rem;
+    gap: 0.35rem 0.75rem;
 }
 
-.digi-node-dialog .digi-node-setting-key {
-    min-width: 11rem;
+.digi-node-setting-key {
+    min-width: 12rem;
+    font-size: 0.925rem;
     font-weight: 600;
 }
 
-.digi-node-dialog .digi-node-setting input {
+.digi-node-setting input,
+.settings-input {
     width: 6rem;
+    height: 2rem;
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    box-sizing: border-box;
+    border: 1px solid var(--border-color, #ccc);
+    border-radius: 4px;
+    background: var(--bg-card, #ffffff);
+    color: var(--text-dark, #333);
+    font: inherit;
+}
+
+.digi-node-setting input:focus {
+    outline: none;
+    border-color: var(--primary-color, #0078d4);
+    box-shadow: 0 0 0 2px var(--primary-light, #e1f0fe);
 }
 
 /* --- Phone: the tab bar scrolls instead of wrapping, rows collapse, labels stack above values (10 §5) --- */
@@ -734,15 +921,32 @@
     }
 
     .digi-node-icon {
-        min-width: 2.75rem;
-        min-height: 2.75rem;
-        line-height: 2.75rem;
+        width: 2.75rem;
+        height: 2.75rem;
+    }
+
+    .digi-node-row-actions {
+        gap: 0;
+    }
+
+    .digi-node-spec,
+    .digi-node-load-line {
+        margin-left: 1.2rem;
+    }
+
+    /* Details keep the whole width; the rest stays under the name. */
+    .digi-node-row > .digi-node-details {
+        margin-left: 0;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .digi-node-dot[data-status="11"] {
         animation: none;
+    }
+
+    .digi-node-toggle svg {
+        transition: none;
     }
 }
 
@@ -823,7 +1027,7 @@
 }
 
 .digi-node-reason {
-    margin: 0.5rem 0 0;
+    margin: 0;
     color: var(--text-muted, #666);
     font-size: 0.875rem;
 }
@@ -847,10 +1051,34 @@
 }
 
 /* --- Job details --- */
-/* The arrow stays on the right of a long title instead of dropping below it. */
-.digi-node-job-head > span {
+/* The buttons stay on the right of a long title instead of dropping below it. */
+.digi-node-job-title {
+    display: flex;
     flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.6rem;
     min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-job-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    margin-top: 0.4rem;
+}
+
+.digi-node-job-progress {
+    display: flex;
+    flex: 0 1 22rem;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.digi-node-job-progress .digi-load-bar {
+    max-width: none;
 }
 
 /* Errors and paths hold no place to break: they must not widen the page on a phone. */
@@ -894,45 +1122,89 @@
     overflow-wrap: anywhere;
 }
 
-/* --- Limits and storage --- */
-.digi-node-limits {
+/* --- Limits: what is used of what, one bar each (digiUser.createMeter) --- */
+.digi-meters {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-    column-gap: 1.5rem;
+    gap: 1.1rem;
 }
 
-.digi-node-retention-actions {
+.digi-meters:empty {
+    display: none;
+}
+
+.digi-meters + .digi-meters {
+    margin-top: 1.1rem;
+}
+
+.digi-meter-head {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
+    align-items: baseline;
+    gap: 0 0.6rem;
+    font-size: 0.925rem;
 }
 
-.digi-node-limits .digi-node-setting,
-.digi-node-retention .digi-node-setting {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem 0.75rem;
-}
-
-.digi-node-limits .digi-node-setting-key,
-.digi-node-retention .digi-node-setting-key {
-    min-width: 11rem;
+.digi-meter-label {
+    color: var(--text-dark, #333);
     font-weight: 600;
 }
 
-.digi-node-limits .digi-load-bar {
-    flex: 1 1 100%;
+.digi-meter-value,
+.digi-meter-note,
+.digi-meter-percent {
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.digi-meter-note,
+.digi-meter-value + .digi-meter-percent {
+    margin-left: auto;
+}
+
+.digi-meter-percent {
+    min-width: 2.75rem;
+    color: var(--text-dark, #333);
+    text-align: right;
+}
+
+.digi-meter-bar {
+    height: 0.4rem;
+    margin-top: 0.4rem;
+    border-radius: 999px;
     background: var(--border-color-light, #e0e0e0);
+    overflow: hidden;
 }
 
-.digi-node-limits .digi-load-fill {
+/* Blue until the limit comes near: amber from 80 %, red from 95 %. The numbers above say the same. */
+.digi-meter-fill {
     height: 100%;
+    border-radius: 999px;
+    background: var(--primary-color, #0078d4);
 }
 
-.digi-node-retention input {
-    width: 6rem;
+.digi-meter-fill[data-level="elevated"] {
+    background: #f9a825;
+}
+
+.digi-meter-fill[data-level="high"] {
+    background: #c62828;
+}
+
+.digi-node-limits {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    gap: 1.1rem 2rem;
+}
+
+.digi-node-retention {
+    margin-top: 1.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-retention .digi-node-setting {
+    padding: 0.4rem 0;
+    border-bottom: 0;
 }
 
 .digi-node-notification {
@@ -958,17 +1230,6 @@
 }
 
 /* --- Download DiGi Node --- */
-.digi-node-card-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
-}
-
-.digi-node-card-actions a:not(.gis-button) {
-    color: var(--primary-color, #0078d4);
-}
-
 .digi-node-release {
     font-weight: 600;
 }
@@ -1085,12 +1346,23 @@
 }
 
 .digi-model-row {
-    padding: 0.75rem 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1.5rem;
+    padding: 0.9rem 0;
     border-bottom: 1px solid var(--border-color-light, #e0e0e0);
 }
 
 .digi-model-row:last-child {
     border-bottom: none;
+    padding-bottom: 0;
+}
+
+.digi-model-body {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .digi-model-head {
@@ -1107,9 +1379,10 @@
     color: var(--text-muted, #666);
 }
 
+.digi-model-detail,
 .digi-model-facts {
-    margin: 0.35rem 0 0;
-    font-size: 0.875rem;
+    margin: 0.15rem 0 0;
+    font-size: 0.85rem;
 }
 
 /* The host's .text-danger wins over the muted colour above. */
@@ -1119,28 +1392,39 @@
 
 .digi-model-actions {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 0.5rem;
-    margin-top: 0.5rem;
 }
 
 .digi-model-limit {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
+    align-items: center;
     gap: 0.5rem;
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
 }
 
-.digi-model-limit .settings-field-label {
+.digi-model-limit-label {
     flex: 1 1 14rem;
-    margin-bottom: 0;
+    font-size: 0.925rem;
+    font-weight: 600;
 }
 
-.digi-model-limits {
-    margin: 1rem 0 0;
-    padding-left: 1.25rem;
+.digi-model-limit-hint {
+    display: block;
     color: var(--text-muted, #666);
+    font-size: 0.85rem;
+    font-weight: 400;
+}
+
+/* The buttons are as high as the number beside them. */
+.settings-panel .digi-model-limit .gis-button {
+    min-height: 2rem;
 }
 
 .digi-model-dialog {
@@ -1173,4 +1457,28 @@
     align-items: center;
     gap: 0.5rem;
     font-weight: 600;
+}
+
+/* --- Phone, after every rule it changes --- */
+@media (max-width: 600px) {
+    /* The buttons get a line of their own under what they act on. */
+    .digi-node-event,
+    .digi-model-row {
+        flex-wrap: wrap;
+    }
+
+    .digi-node-event-body,
+    .digi-model-body {
+        flex-basis: 100%;
+    }
+
+    .digi-node-event-actions,
+    .digi-model-actions {
+        flex: 1 1 100%;
+        justify-content: flex-start;
+    }
+
+    .settings-card-head > div:first-child:not(.settings-card-actions) {
+        flex-basis: 100%;
+    }
 }

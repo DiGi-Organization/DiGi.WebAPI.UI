@@ -770,12 +770,15 @@ const digiUser = (function () {
                 const name = document.createElement('strong');
                 name.textContent = token.Name || '(no name)';
                 text.appendChild(name);
-                text.appendChild(document.createTextNode(` - ${token.Scope || ''}, expires ${formatDate(token.ExpiresAt)}`));
+                const detail = document.createElement('span');
+                detail.className = 'gis-token-detail';
+                detail.textContent = [token.Scope, `expires ${formatDate(token.ExpiresAt)}`].filter(Boolean).join(' \u00b7 ');
+                text.appendChild(detail);
                 item.appendChild(text);
 
                 const revokeButton = document.createElement('button');
                 revokeButton.type = 'button';
-                revokeButton.className = 'gis-button';
+                revokeButton.className = 'gis-button settings-button-danger';
                 revokeButton.textContent = 'Revoke';
                 revokeButton.addEventListener('click', function () {
                     revoke(token.Id, token.Name, revokeButton);
@@ -1434,6 +1437,106 @@ const digiUser = (function () {
         return element;
     }
 
+    // The line icons of the rows, from the same set as the header's.
+    const nodeIconPaths = {
+        chevron: ['m6 9 6 6 6-6'],
+        more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+        trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5']
+    };
+
+    /**
+     * Builds one line icon. It says nothing to a screen reader: the button around it carries the label.
+     *
+     * @param {string} name - A key of nodeIconPaths.
+     * @returns {SVGElement} The icon.
+     */
+    function createNodeIcon(name) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        for (const [key, value] of [['width', '18'], ['height', '18'], ['viewBox', '0 0 24 24'], ['fill', 'none'], ['stroke', 'currentColor'],
+            ['stroke-width', name === 'more' ? '3' : '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']]) {
+            svg.setAttribute(key, value);
+        }
+
+        for (const data of nodeIconPaths[name]) {
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', data);
+            svg.appendChild(path);
+        }
+
+        return svg;
+    }
+
+    /**
+     * Builds the bar of one limit: its name and use on the left, the note and the percentage on the right, the bar
+     * under them. A use nobody counts (null) is told as "up to" its limit and gets no bar; a limit of 0 reads "Off".
+     *
+     * @param {{label: string, used: number|null, limit: number, unit: string, note: string, compact: boolean}} options -
+     *     The limit; unit, note and compact (large numbers as "1.8M") are optional.
+     * @returns {HTMLElement} The bar.
+     */
+    function createMeter(options) {
+        const { label, used, limit, unit, note, compact } = options;
+        const suffix = unit ? ` ${unit}` : '';
+        const format = function (value, short) {
+            // The short form is English like the page: other locales write "1.8m" or a word.
+            return short
+                ? value.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+                : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+        };
+        const text = function (short) {
+            if (!(limit > 0)) {
+                return 'Off';
+            }
+
+            return Number.isFinite(used) ? `${format(used, short)} of ${format(limit, short)}${suffix}` : `up to ${format(limit, short)}${suffix}`;
+        };
+
+        const element = createNodeElement('div', 'digi-meter');
+        const head = createNodeElement('div', 'digi-meter-head');
+        const labelElement = createNodeElement('span', 'digi-meter-label');
+        labelElement.textContent = label;
+        const valueElement = createNodeElement('span', 'digi-meter-value');
+        valueElement.textContent = text(!!compact);
+        if (compact) {
+            valueElement.title = text(false);
+        }
+
+        head.append(labelElement, valueElement);
+        element.appendChild(head);
+
+        const isCounted = limit > 0 && Number.isFinite(used);
+        if (note && isCounted) {
+            const noteElement = createNodeElement('span', 'digi-meter-note');
+            noteElement.textContent = note;
+            head.appendChild(noteElement);
+        }
+
+        if (!isCounted) {
+            return element;
+        }
+
+        // 100 % is said only once the limit is reached.
+        const percent = used >= limit ? 100 : Math.min(99, Math.round((used / limit) * 100));
+        const percentElement = createNodeElement('span', 'digi-meter-percent');
+        percentElement.textContent = `${percent} %`;
+        head.appendChild(percentElement);
+
+        const bar = createNodeElement('div', 'digi-meter-bar');
+        bar.setAttribute('role', 'meter');
+        bar.setAttribute('aria-valuemin', '0');
+        bar.setAttribute('aria-valuemax', String(limit));
+        bar.setAttribute('aria-valuenow', String(Math.min(used, limit)));
+        bar.setAttribute('aria-valuetext', text(false));
+        bar.setAttribute('aria-label', label);
+        const fill = createNodeElement('div', 'digi-meter-fill');
+        fill.setAttribute('data-level', percent < 80 ? 'normal' : (percent < 95 ? 'elevated' : 'high'));
+        fill.style.width = `${percent}%`;
+        bar.appendChild(fill);
+        element.appendChild(bar);
+
+        return element;
+    }
+
     /**
      * Formats a memory size the way the machine list reads: "8 GB", "256 GB".
      *
@@ -1735,8 +1838,8 @@ const digiUser = (function () {
                 if (row) {
                     row.open();
                 }
-            });
-            const removeButton = createNodeButton('Remove', function () { return remove(machine); });
+            }, 'gis-button-secondary');
+            const removeButton = createNodeButton('Remove', function () { return remove(machine); }, 'settings-button-danger');
             banner.append(text, download, details, removeButton);
 
             function update(value) {
@@ -1778,12 +1881,12 @@ const digiUser = (function () {
             // The row menu: a disclosure, so it opens and closes by keyboard without a script of its own.
             const menu = createNodeElement('details', 'digi-node-menu');
             const menuSummary = createNodeElement('summary', 'digi-node-icon');
-            menuSummary.textContent = '\u22ef';
+            menuSummary.appendChild(createNodeIcon('more'));
             const menuPanel = createNodeElement('div', 'digi-node-menu-panel');
             const defaultButton = createNodeButton('Set as default', function () {
                 menu.open = false;
                 return write('/user/nodes/default', { Id: machine.Id, IsDefault: !overview.IsDefault });
-            });
+            }, 'gis-button-secondary');
             const hint = createNodeElement('p', 'digi-node-menu-hint');
             hint.textContent = "Jobs for 'any machine' run here when it is available.";
             menuPanel.append(defaultButton, hint);
@@ -1791,16 +1894,21 @@ const digiUser = (function () {
 
             const removeButton = createNodeElement('button', 'digi-node-icon digi-node-delete');
             removeButton.type = 'button';
-            removeButton.textContent = '\ud83d\uddd1';
+            removeButton.appendChild(createNodeIcon('trash'));
             removeButton.addEventListener('click', async function () {
                 removeButton.disabled = true;
                 await remove(machine);
                 removeButton.disabled = false;
             });
 
+            const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
+            toggle.type = 'button';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.appendChild(createNodeIcon('chevron'));
+
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(menu, removeButton);
-            head.append(dot, name, version, status, seen, badge, actions);
+            actions.append(menu, removeButton, toggle);
+            head.append(dot, name, badge, status, seen, version, actions);
 
             const specLine = createNodeElement('div', 'digi-node-spec');
             const specFull = createNodeElement('span', 'digi-node-spec-full');
@@ -1808,11 +1916,7 @@ const digiUser = (function () {
             const onBattery = createNodeElement('span', 'digi-node-on-battery');
             onBattery.textContent = '\ud83d\udd0b on battery';
             const asOf = createNodeElement('span', 'digi-node-as-of');
-            const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
-            toggle.type = 'button';
-            toggle.setAttribute('aria-expanded', 'false');
-            toggle.textContent = '\u25be';
-            specLine.append(specFull, specShort, onBattery, asOf, toggle);
+            specLine.append(specFull, specShort, onBattery, asOf);
 
             const loadLine = createNodeElement('div', 'digi-node-load-line');
             const bar = loadBar();
@@ -1822,7 +1926,7 @@ const digiUser = (function () {
             const detailsPanel = createNodeElement('div', 'digi-node-details');
             detailsPanel.hidden = true;
             const facts = document.createElement('div');
-            const canRunTitle = createNodeElement('div', 'digi-node-detail-label');
+            const canRunTitle = createNodeElement('div', 'digi-node-detail-label digi-node-canrun-title');
             canRunTitle.textContent = 'Can run';
             const canRunList = createNodeElement('div', 'digi-node-canrun');
             detailsPanel.append(facts, canRunTitle, canRunList);
@@ -1831,7 +1935,6 @@ const digiUser = (function () {
             async function show(open) {
                 detailsPanel.hidden = !open;
                 toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-                toggle.textContent = open ? '\u25b4' : '\u25be';
                 if (!open) {
                     return;
                 }
@@ -3109,14 +3212,16 @@ const digiUser = (function () {
 
             const row = createNodeElement('div', 'digi-node-job');
             const head = createNodeElement('div', 'digi-node-job-head');
-            const title = document.createElement('span');
+            const title = createNodeElement('span', 'digi-node-job-title');
+            const name = createNodeElement('span', 'digi-node-name');
+            const state = createNodeElement('span', 'digi-node-job-state');
+            title.append(name, state);
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
-            toggle.textContent = '\u25be';
+            toggle.appendChild(createNodeIcon('chevron'));
             toggle.setAttribute('aria-label', 'Details of the job');
             toggle.title = 'Details';
             toggle.setAttribute('aria-expanded', 'false');
-            head.append(title, toggle);
 
             const details = createNodeJobDetails(context);
 
@@ -3141,20 +3246,25 @@ const digiUser = (function () {
             progress.append(bar, numbers);
 
             const message = createNodeElement('div', 'digi-node-job-message');
+            const line = createNodeElement('div', 'digi-node-job-line');
+            line.append(progress, message);
 
             const cancelButton = createNodeButton('Cancel', async function () {
                 // The wire name of UserNodeJobCancelParameter.
                 await postNodeJson(`${baseUrl()}/user/nodes/jobs/cancel`, { Id: job.Id });
                 await poll.refresh();
-            });
+            }, 'gis-button-secondary');
 
             const rerunButton = createNodeButton('Run again', async function () {
                 // The wire name of UserNodeJobRerunParameter; no PackageId means the same script.
                 await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: job.Id });
                 await poll.refresh();
-            });
+            }, 'gis-button-secondary');
 
-            row.append(head, progress, message, cancelButton, rerunButton, details.element);
+            const actions = createNodeElement('span', 'digi-node-row-actions');
+            actions.append(cancelButton, rerunButton, toggle);
+            head.append(title, actions);
+            row.append(head, line, details.element);
 
             function update(value) {
                 job = value;
@@ -3165,7 +3275,8 @@ const digiUser = (function () {
                 const packageName = (context.packageOf(job.PackageId) || {}).name || job.PackageId || 'Script';
 
                 // A job waiting for its machine names it in the status already.
-                title.textContent = [packageName, job.Status === 5 ? '' : machineName, nodeJobStatusText(job, machineName)].filter(Boolean).join(' \u00b7 ');
+                name.textContent = packageName;
+                state.textContent = [job.Status === 5 ? '' : machineName, nodeJobStatusText(job, machineName)].filter(Boolean).join(' \u00b7 ');
                 if (!details.element.hidden) {
                     details.refresh(job);
                 }
@@ -3186,6 +3297,7 @@ const digiUser = (function () {
 
                 message.textContent = job.ProgressMessage || '';
                 message.hidden = !job.ProgressMessage;
+                line.hidden = progress.hidden && message.hidden;
                 cancelButton.hidden = !(job.Status === 1 || job.Status === 2 || job.Status === 3 || job.Status === 4);
                 rerunButton.hidden = !(job.Status === 11 || job.Status === 12 || job.Status === 13);
             }
@@ -4129,7 +4241,7 @@ const digiUser = (function () {
 
             const openButton = createNodeButton('Open job', function () {
                 document.dispatchEvent(new CustomEvent('digi:job-open', { detail: { jobId: event.JobId } }));
-            });
+            }, 'gis-button-secondary');
 
             const rerunButton = createNodeButton('Run again', async function () {
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: event.JobId });
@@ -4138,7 +4250,7 @@ const digiUser = (function () {
                     document.dispatchEvent(new CustomEvent('digi:jobs-changed'));
                     await poll.refresh();
                 }
-            });
+            }, 'gis-button-secondary');
 
             const disownButton = createNodeButton('This wasn\u2019t me', async function () {
                 const name = (machines && machines.get(event.NodeId)) || 'this machine';
@@ -4152,7 +4264,7 @@ const digiUser = (function () {
                     document.dispatchEvent(new CustomEvent('digi:nodes-changed'));
                     await poll.refresh();
                 }
-            }, 'digi-node-disown');
+            }, 'settings-button-danger digi-node-disown');
 
             const readButton = createNodeButton('Mark read', async function () {
                 // The wire name of the upstream's NodeEventReadRequest.
@@ -4167,10 +4279,12 @@ const digiUser = (function () {
                 update(event);
                 document.dispatchEvent(new CustomEvent('digi:events-read'));
                 await poll.refresh();
-            });
+            }, 'gis-button-secondary');
 
+            const body = createNodeElement('div', 'digi-node-event-body');
+            body.append(text, head);
             actions.append(openButton, rerunButton, disownButton, readButton);
-            row.append(head, text, actions);
+            row.append(body, actions);
 
             function update(value) {
                 event = value;
@@ -4436,7 +4550,7 @@ const digiUser = (function () {
         'jobs.maxActive': { label: 'Jobs running or waiting', editable: false },
         'workflows.maxRunning': { label: 'Workflows', editable: false },
         'jobs.maxPerHour': { label: 'New jobs this hour', editable: false },
-        'artifacts.quotaGB': { label: 'Stored files', editable: false, unit: 'GB', bar: true },
+        'artifacts.quotaGB': { label: 'Stored files', editable: false, unit: 'GB' },
         'retention.jobDays': { label: 'Keep finished jobs for', editable: true },
         'retention.outputDays': { label: 'Keep output files for', editable: true, note: 'pinned files stay' }
     };
@@ -4495,7 +4609,7 @@ const digiUser = (function () {
 
             listElement.textContent = '';
 
-            const limits = createNodeElement('div', 'digi-node-limits');
+            const limits = createNodeElement('div', 'digi-node-limits digi-meters');
             for (const setting of shown.filter(function (item) { return !nodeSettingTexts[item.Key].editable; })) {
                 limits.appendChild(limitRow(setting, usages));
             }
@@ -4511,35 +4625,10 @@ const digiUser = (function () {
         // A limit of the account: told with its use where the server counts it, not offered for change.
         function limitRow(setting, usages) {
             const card = nodeSettingTexts[setting.Key];
-            const row = createNodeElement('div', 'digi-node-setting');
-            row.setAttribute('data-setting', setting.Key);
-
-            const label = createNodeElement('span', 'digi-node-setting-key');
-            label.textContent = card.label;
-
             const usage = usages.find(function (item) { return item.Key === setting.Key; });
-            const used = usage && Number.isFinite(usage.Value) ? usage.Value : null;
-            const unit = card.unit ? ` ${card.unit}` : '';
-            const value = createNodeElement('span', 'digi-node-setting-usage');
-            value.textContent = used === null ? `up to ${setting.Value}${unit}` : `${used.toLocaleString(undefined, { maximumFractionDigits: 1 })} of ${setting.Value}${unit}`;
-            row.append(label, value);
-
-            if (card.bar && used !== null && setting.Value > 0) {
-                const percent = Math.min(100, Math.round((used / setting.Value) * 100));
-                const bar = createNodeElement('div', 'digi-load-bar');
-                bar.setAttribute('role', 'meter');
-                bar.setAttribute('aria-valuemin', '0');
-                bar.setAttribute('aria-valuemax', String(setting.Value));
-                bar.setAttribute('aria-valuenow', String(used));
-                bar.setAttribute('aria-label', `${card.label}: ${value.textContent}`);
-                const fill = createNodeElement('div', 'digi-load-fill');
-                fill.setAttribute('data-level', percent < 60 ? 'low' : (percent < 85 ? 'elevated' : 'high'));
-                fill.style.width = `${percent}%`;
-                bar.appendChild(fill);
-                row.appendChild(bar);
-            }
-
-            return row;
+            const meter = createMeter({ label: card.label, used: usage && Number.isFinite(usage.Value) ? usage.Value : null, limit: setting.Value, unit: card.unit });
+            meter.setAttribute('data-setting', setting.Key);
+            return meter;
         }
 
         function retentionForm(settings) {
@@ -4577,10 +4666,10 @@ const digiUser = (function () {
             const saveButton = createNodeElement('button', 'gis-button');
             saveButton.type = 'submit';
             saveButton.textContent = 'Save';
-            const resetButton = createNodeElement('button', 'gis-button');
+            const resetButton = createNodeElement('button', 'gis-button gis-button-secondary');
             resetButton.type = 'button';
             resetButton.textContent = 'Reset to default';
-            const buttons = createNodeElement('div', 'digi-node-retention-actions');
+            const buttons = createNodeElement('div', 'settings-actions');
             buttons.append(saveButton, resetButton);
             form.appendChild(buttons);
 
@@ -4774,6 +4863,7 @@ const digiUser = (function () {
         setupAccessTokens: setupAccessTokens,
         setupSettingsForm: setupSettingsForm,
         setupPasswordForm: setupPasswordForm,
+        createMeter: createMeter,
         setupNodes: setupNodes,
         setupNodePairing: setupNodePairing,
         setupNodeJobs: setupNodeJobs,

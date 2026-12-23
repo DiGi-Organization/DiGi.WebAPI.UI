@@ -44,6 +44,13 @@
         return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     }
 
+    // The daily counts are of UTC days; the visitor reads when the next one begins on their own clock.
+    function dailyResetText() {
+        const now = new Date();
+        const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+        return `Resets ${next.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+    }
+
     function element(tag, className, text) {
         const result = document.createElement(tag);
         if (className) {
@@ -57,8 +64,9 @@
         return result;
     }
 
-    function button(text, action) {
-        const result = element('button', 'gis-button', text);
+    // Every button of a row is a secondary one; className marks the one that takes something away.
+    function button(text, action, className) {
+        const result = element('button', `gis-button ${className || 'gis-button-secondary'}`, text);
         result.type = 'button';
         result.addEventListener('click', action);
         return result;
@@ -146,6 +154,7 @@
         const limitForm = part('limit-form');
         const limitValue = part('limit-value');
         const limitReset = part('limit-reset');
+        const limitRange = part('limit-range');
         const limitOff = part('limit-off');
         const limitMessage = part('limit-message');
         const otherLimits = part('other-limits');
@@ -383,19 +392,18 @@
             const own = models().find(function (item) { return item.IsDefault; });
 
             const row = element('li', 'digi-model-row');
+            const body = element('div', 'digi-model-body');
             const head = element('div', 'digi-model-head');
             head.append(element('strong', '', 'DiGi'));
-            // With an own default the host names that one as its default, so DiGi's model is known only when it is the one DiGi offers.
-            if (provider) {
-                head.append(element('span', 'digi-model-detail', shortened(provider.DisplayName || provider.Name)));
-            }
-
-            head.append(element('span', 'digi-model-detail', 'provided by DiGi'));
             if (state.models.ok && !own) {
                 head.append(element('span', 'digi-node-default', 'Default'));
             }
 
-            row.append(head);
+            // With an own default the host names that one as its default, so DiGi's model is known only when it is the one DiGi offers.
+            const details = provider ? [shortened(provider.DisplayName || provider.Name)] : [];
+            details.push('provided by DiGi');
+            body.append(head, element('p', 'digi-model-detail', details.join(' \u00b7 ')));
+            row.append(body);
             if (own) {
                 const actions = element('div', 'digi-model-actions');
                 actions.append(button('Set as default', function () { changeDefault(own.Id, false); }));
@@ -408,13 +416,14 @@
         const modelRow = function (model, hasDigiRow) {
             const isCloud = model.Kind === kindCloud;
             const row = element('li', 'digi-model-row');
+            const body = element('div', 'digi-model-body');
 
             const head = element('div', 'digi-model-head');
             const name = element('strong', '', shortened(model.Name));
             name.title = model.Name || '';
             head.append(name);
 
-            const modelName = element('span', 'digi-model-detail');
+            const modelName = element('p', 'digi-model-detail');
             modelName.title = model.Model || '';
             let isUnusable = false;
             if (isCloud) {
@@ -428,12 +437,12 @@
                     : `${shortened(model.Model)} on ${machine}`;
             }
 
-            head.append(modelName);
             if (model.IsDefault) {
                 head.append(element('span', 'digi-node-default', 'Default'));
             }
 
-            row.append(head);
+            body.append(head, modelName);
+            row.append(body);
 
             const facts = [testResults[model.TestResult] || 'Not tested'];
             if (testResults[model.TestResult] && formatDay(model.TestedAt)) {
@@ -441,10 +450,10 @@
             }
 
             facts.push(formatDay(model.LastUsedAt) ? `last used ${formatDay(model.LastUsedAt)}` : 'never used');
-            row.append(element('p', 'digi-model-facts', facts.join(' \u00b7 ')));
+            body.append(element('p', 'digi-model-facts', facts.join(' \u00b7 ')));
 
             if (isUnusable) {
-                row.append(element('p', 'digi-model-facts text-danger', `${model.Provider} is no longer offered, so this model cannot be used.`));
+                body.append(element('p', 'digi-model-facts text-danger', `${model.Provider} is no longer offered, so this model cannot be used.`));
             }
 
             const actions = element('div', 'digi-model-actions');
@@ -469,7 +478,7 @@
                     }
                 }
 
-                actions.append(button('Delete', function () { remove(model); }));
+                actions.append(button('Delete', function () { remove(model); }, 'settings-button-danger'));
             }
 
             row.append(actions);
@@ -482,7 +491,7 @@
                     line.append(' ', signInLink());
                 }
 
-                row.append(line);
+                body.append(line);
             }
 
             return row;
@@ -519,36 +528,40 @@
             };
 
             const daily = setting(settingOwnDaily);
+            const resets = dailyResetText();
             if (daily) {
-                ownUsage.textContent = `Messages today (UTC) with your own models: ${usageOf(true).Messages} of ${daily.Value}.`;
+                ownUsage.replaceChildren(digiUser.createMeter({ label: 'Messages today, your own models', used: usageOf(true).Messages, limit: daily.Value, note: resets }));
                 const isOff = daily.Allowed < 1;
                 limitForm.hidden = isOff;
                 limitOff.hidden = !isOff;
                 limitValue.min = String(Math.max(1, daily.Minimum));
                 limitValue.max = String(daily.Allowed);
+                limitRange.textContent = `${limitValue.min}\u2013${limitValue.max} messages a day`;
                 if (document.activeElement !== limitValue) {
                     limitValue.value = String(daily.Value);
                 }
 
                 limitReset.hidden = daily.OwnValue === null || daily.OwnValue === undefined;
             } else {
-                ownUsage.textContent = '';
+                ownUsage.replaceChildren();
                 limitForm.hidden = true;
             }
 
-            // The limits only DiGi sets. The service keeps no use per hour, so none is shown for that one.
-            const lines = [];
-            const add = function (key, text) {
+            // The limits only DiGi sets. The hour is counted by this site's assistant, not by the user service: a host
+            // that does not answer HourMessages gets the limit without a bar.
+            const meters = [];
+            const add = function (key, options) {
                 const item = setting(key);
                 if (item) {
-                    lines.push(element('li', '', text(item.Value)));
+                    meters.push(digiUser.createMeter(Object.assign({ limit: item.Value }, options)));
                 }
             };
-            add('assistant.messagesPerHour', function (value) { return `Messages per hour, whichever model answers: ${value}`; });
-            add('assistant.messagesPerDay', function (value) { return `Messages today with DiGi\u2019s model: ${usageOf(false).Messages} of ${value}`; });
-            add('assistant.tokensPerDay', function (value) { return `Tokens today with DiGi\u2019s model: ${usageOf(false).Tokens} of ${value}`; });
-            add(settingMaximum, function (value) { return `Models of your own: ${state.models.ok ? models().length : '\u2014'} of ${value}`; });
-            otherLimits.replaceChildren(...lines);
+            const hourMessages = state.digi.ok && state.digi.data ? state.digi.data.HourMessages : null;
+            add('assistant.messagesPerHour', { label: 'Messages per hour, any model', used: Number.isFinite(hourMessages) ? hourMessages : null, note: 'Last 60 minutes on this site' });
+            add('assistant.messagesPerDay', { label: 'Messages today, DiGi\u2019s model', used: usageOf(false).Messages, note: resets });
+            add('assistant.tokensPerDay', { label: 'Tokens today, DiGi\u2019s model', used: usageOf(false).Tokens, note: resets, compact: true });
+            add(settingMaximum, { label: 'Models of your own', used: state.models.ok ? models().length : null });
+            otherLimits.replaceChildren(...meters);
         };
 
         const render = function () {
