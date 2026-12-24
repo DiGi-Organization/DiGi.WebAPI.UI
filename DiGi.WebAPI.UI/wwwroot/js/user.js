@@ -632,14 +632,6 @@ const digiUser = (function () {
                 return;
             }
 
-            // TODO [PasswordChangeDeployed]: until api.digiproject.uk serves POST /user/password/change
-            // (DiGi-Organization/DiGi.User.WebAPI#7), the relay answers 404 and this says why. Remove this branch once
-            // GET https://api.digiproject.uk/information/endpoints?includeignored=true lists user/password/change.
-            if (status === 404) {
-                showStatus('Changing the password is not available yet.', true);
-                return;
-            }
-
             if (status === 503) {
                 showStatus('The user service is unavailable. Try again later.', true);
                 return;
