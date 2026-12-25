@@ -3354,7 +3354,12 @@ const digiUser = (function () {
         }
     }
 
+    // A county of a saved setup is known by its id only, so it has no code to show.
     function nodeCountyText(county) {
+        if (!county.code) {
+            return county.name;
+        }
+
         return county.ids.length > 1 ? `${county.name} (${county.code}, ${county.ids.length} parts)` : `${county.name} (${county.code})`;
     }
 
@@ -3362,7 +3367,8 @@ const digiUser = (function () {
      * Builds the county picker: a search by name, and the chosen counties as removable chips.
      *
      * @param {string} label - The label of the field.
-     * @returns {{element: HTMLElement, ids: function(): number[]}} The picker.
+     * @returns {{element: HTMLElement, ids: function(): number[], set: function(number[])}} The picker; set
+     *     chooses counties by their ids.
      */
     function createNodeCountyPicker(label) {
         const element = createNodeElement('div', 'digi-node-county');
@@ -3389,9 +3395,14 @@ const digiUser = (function () {
             note.hidden = !message;
         }
 
+        // The chips are not inputs, so a change of the choice is announced as one.
+        function announce() {
+            element.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
         function showChips() {
             chips.textContent = '';
-            for (const county of chosen.values()) {
+            for (const [key, county] of chosen) {
                 const chip = createNodeElement('li', 'digi-node-chip');
                 const name = document.createElement('span');
                 name.textContent = nodeCountyText(county);
@@ -3400,8 +3411,9 @@ const digiUser = (function () {
                 remove.textContent = '\u00d7';
                 remove.setAttribute('aria-label', `Remove ${county.name}`);
                 remove.addEventListener('click', function () {
-                    chosen.delete(county.code);
+                    chosen.delete(key);
                     showChips();
+                    announce();
                     input.focus();
                 });
                 chip.append(name, remove);
@@ -3426,8 +3438,16 @@ const digiUser = (function () {
                 button.type = 'button';
                 button.textContent = nodeCountyText(county);
                 button.addEventListener('click', function () {
+                    // A part chosen by its id before is replaced by the county that holds it.
+                    for (const [key, other] of Array.from(chosen)) {
+                        if (!other.code && county.ids.includes(other.ids[0])) {
+                            chosen.delete(key);
+                        }
+                    }
+
                     chosen.set(county.code, county);
                     showChips();
+                    announce();
                     results.textContent = '';
                     input.value = '';
                     input.focus();
@@ -3456,6 +3476,14 @@ const digiUser = (function () {
             element: element,
             ids: function () {
                 return Array.from(chosen.values()).flatMap(function (county) { return county.ids; });
+            },
+            set: function (ids) {
+                chosen.clear();
+                for (const id of ids) {
+                    chosen.set(`#${id}`, { code: null, name: `County ${id}`, ids: [id] });
+                }
+
+                showChips();
             }
         };
     }
@@ -3464,8 +3492,9 @@ const digiUser = (function () {
      * Builds the control of one parameter.
      *
      * @param {Object} field - A field of nodeParameterFields.
-     * @returns {{name: string, element: HTMLElement, read: function(): {value: *, error: string}}} The control;
-     *     a value of undefined leaves the parameter out of the input.
+     * @returns {{name: string, element: HTMLElement, read: function(): {value: *, error: string}, set: function(*): boolean, mark: function(string)}} The control;
+     *     a value of undefined leaves the parameter out of the input. set fills a saved value and answers
+     *     whether the control could take it; mark says under the control what needs a look.
      */
     function createNodeParameterControl(field) {
         const schema = field.schema;
@@ -3474,6 +3503,7 @@ const digiUser = (function () {
         element.setAttribute('data-parameter', field.name);
         const missing = { value: undefined, error: field.required ? `${field.label} is required.` : '' };
         let read = null;
+        let set = null;
 
         function labelled(control) {
             const fieldLabel = createNodeElement('label', 'settings-field-label');
@@ -3492,6 +3522,14 @@ const digiUser = (function () {
 
                 return { value: ids, error: nodeItemsError(field.label, ids.length, schema) };
             };
+            set = function (value) {
+                if (!Array.isArray(value) || !value.every(Number.isInteger)) {
+                    return false;
+                }
+
+                picker.set(value);
+                return true;
+            };
         } else if (field.kind === 'boolean') {
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
@@ -3500,6 +3538,10 @@ const digiUser = (function () {
             fieldLabel.append(checkbox, document.createTextNode(field.label));
             element.appendChild(fieldLabel);
             read = function () { return { value: checkbox.checked, error: '' }; };
+            set = function (value) {
+                checkbox.checked = value === true;
+                return typeof value === 'boolean';
+            };
         } else if (field.kind === 'enum') {
             const select = document.createElement('select');
             if (!field.required && schema.default === undefined) {
@@ -3512,6 +3554,15 @@ const digiUser = (function () {
             labelled(select);
             read = function () {
                 return select.value === '' ? missing : { value: schema.enum[Number(select.value)], error: '' };
+            };
+            set = function (value) {
+                const index = schema.enum.indexOf(value);
+                if (index < 0) {
+                    return false;
+                }
+
+                select.value = String(index);
+                return true;
             };
         } else {
             const input = document.createElement('input');
@@ -3574,6 +3625,11 @@ const digiUser = (function () {
 
                 return { value: number, error: nodeRangeError(field.label, number, schema) };
             };
+            set = function (value) {
+                input.value = Array.isArray(value) ? value.join(', ') : String(value);
+                // A number field drops a text it cannot read.
+                return input.value !== '' || value === '';
+            };
         }
 
         if (field.hint) {
@@ -3582,7 +3638,14 @@ const digiUser = (function () {
             element.appendChild(hint);
         }
 
-        return { name: field.name, element: element, read: read };
+        function mark(text) {
+            element.classList.add('digi-node-parameter-marked');
+            const note = createNodeElement('p', 'digi-node-warning');
+            note.textContent = text;
+            element.appendChild(note);
+        }
+
+        return { name: field.name, element: element, read: read, set: set, mark: mark };
     }
 
     // "Needs at least 2 threads, 4 GB memory, 2 GB disk; recommended 16 threads, 16 GB memory."
@@ -3605,6 +3668,267 @@ const digiUser = (function () {
         const recommended = describe((requirements || {}).Recommended);
         const parts = [minimum ? `Needs at least ${minimum}` : '', recommended ? `recommended ${recommended}` : ''].filter(Boolean);
         return parts.length > 0 ? `${parts.join('; ')}.` : '';
+    }
+
+    // A size of data as a person reads it: "840 B", "84 MB", "1.2 GB"; empty for an unknown one.
+    function formatBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes < 0) {
+            return '';
+        }
+
+        const units = ['B', 'kB', 'MB', 'GB', 'TB'];
+        let value = bytes;
+        let index = 0;
+        while (value >= 1024 && index < units.length - 1) {
+            value /= 1024;
+            index += 1;
+        }
+
+        const rounded = index > 0 && value < 10 ? Math.round(value * 10) / 10 : Math.round(value);
+        return `${rounded.toLocaleString()} ${units[index]}`;
+    }
+
+    // Memory in GB with one decimal at most: 4096 MiB is "4", 3174 MiB is "3.1".
+    function nodeGigabytesText(memoryMiB) {
+        return (Math.round((memoryMiB / 1024) * 10) / 10).toLocaleString();
+    }
+
+    // The time range of an estimate (25 \u00a73.2): "1 h 40 min \u2013 2 h 30 min"; empty when there is none.
+    function nodeEstimateRangeText(estimate) {
+        if (!estimate || !Number.isFinite(estimate.MinimumSeconds) || !Number.isFinite(estimate.MaximumSeconds)) {
+            return '';
+        }
+
+        const minimum = formatDuration(estimate.MinimumSeconds * 1000);
+        const maximum = formatDuration(estimate.MaximumSeconds * 1000);
+        return minimum === maximum ? minimum : `${minimum} \u2013 ${maximum}`;
+    }
+
+    /**
+     * What a run would need, as the lines under the run form (25 \u00a73.2): the time as a range with the
+     * machines, the amount of work, the data to move and what the estimate rests on. Every number is
+     * the server's; an unknown one is left out.
+     *
+     * @param {Object} estimate - A NodeRunEstimate.
+     * @param {boolean} isTrialable - Whether a few tiles can be tried first.
+     * @returns {string[]} The lines.
+     */
+    function nodeEstimateLines(estimate, isTrialable) {
+        const range = nodeEstimateRangeText(estimate);
+        const where = estimate.MachineName ? ` on ${estimate.MachineName}` : estimate.MachineCount > 1 ? ` on ${estimate.MachineCount} machines` : '';
+        const time = range ? `Estimate: ${range}${where}.`
+            : estimate.MachineCount === 0 ? 'No machine is free for it now.'
+                : isTrialable ? 'No estimate yet. Try a few tiles first.' : 'No estimate yet.';
+        const size = [
+            estimate.ElementCount > 1 ? `${estimate.ElementCount.toLocaleString()} tiles` : '',
+            estimate.UnitCount > 0 ? `${estimate.UnitCount.toLocaleString()} items` : ''
+        ].filter(Boolean).join(' \u00b7 ');
+        const data = [
+            Number.isFinite(estimate.DownloadBytes) ? `Download ${formatBytes(estimate.DownloadBytes)}` : '',
+            Number.isFinite(estimate.UploadBytes) ? `upload ${formatBytes(estimate.UploadBytes)}` : ''
+        ].filter(Boolean).join(' \u00b7 ');
+        const count = estimate.MeasureCount;
+        const basis = range && count > 0 ? `From ${count} earlier ${count === 1 ? 'run' : 'runs'} of yours.` : '';
+        return [time, size, data, basis].filter(Boolean);
+    }
+
+    // "1 h 40 min \u2013 2 h 30 min, took 2 h 5 min" of a run that stored an estimate; empty without one.
+    function nodeEstimateOutcomeText(estimate, started, finished) {
+        const range = nodeEstimateRangeText(estimate);
+        const took = Date.parse(finished || '') - Date.parse(started || '');
+        return range && Number.isFinite(took) ? `${range}, took ${formatDuration(took)}` : range;
+    }
+
+    /**
+     * What a job really used (25 \u00a71): "3.1 of 16 GB memory \u00b7 41 min on 16 threads \u00b7 84 MB
+     * received \u00b7 2 MB sent". What no machine reported is written as unknown, never as 0.
+     *
+     * @param {Object} job - The NodeJob.
+     * @param {Object} [measures] - Its NodeJobMeasures.
+     * @returns {string} The line.
+     */
+    function nodeMeasuresText(job, measures) {
+        const value = measures || {};
+        const amount = function (memoryMiB) {
+            return memoryMiB < 1024 ? `${memoryMiB} MB` : `${nodeGigabytesText(memoryMiB)} GB`;
+        };
+
+        const peak = value.PeakMemoryMiB;
+        const limit = job.MemoryLimitMiB > 0 ? job.MemoryLimitMiB : 0;
+        let memory = 'memory unknown';
+        if (Number.isFinite(peak)) {
+            memory = limit === 0 ? `${amount(peak)} memory`
+                : peak >= 1024 && limit >= 1024 ? `${nodeGigabytesText(peak)} of ${amount(limit)} memory`
+                    : `${amount(peak)} of ${amount(limit)} memory`;
+        }
+
+        const threads = value.GrantedThreads > 0 ? ` on ${value.GrantedThreads} threads` : '';
+        return [
+            memory,
+            Number.isFinite(value.RunSeconds) ? `${formatDuration(value.RunSeconds * 1000)}${threads}` : 'time unknown',
+            Number.isFinite(value.InputBytes) ? `${formatBytes(value.InputBytes)} received` : 'received data unknown',
+            Number.isFinite(value.OutputBytes) ? `${formatBytes(value.OutputBytes)} sent` : 'sent data unknown'
+        ].join(' \u00b7 ');
+    }
+
+    // Why a job that needed more memory than it may use ended (25 \u00a72).
+    function nodeMemoryLimitText(memoryLimitMiB) {
+        return memoryLimitMiB > 0
+            ? `The script needed more than the ${nodeGigabytesText(memoryLimitMiB)} GB it may use.`
+            : 'The script needed more memory than it may use.';
+    }
+
+    /**
+     * The failures of a workflow's step in groups: the same reason in the same words makes one line,
+     * "9 tiles: needed more than 4 GB." The limit of a memory failure is read from one job of the group.
+     *
+     * @param {Object} step - A NodeWorkflowStepResult.
+     * @returns {HTMLUListElement} The list; empty for a step without failures.
+     */
+    function createNodeFailureList(step) {
+        const failures = step.Failures || [];
+        const groups = new Map();
+        for (const failure of failures) {
+            const isStep = !Number.isFinite(failure.ElementIndex);
+            // A memory failure is told by its limit, not by what the machine wrote.
+            const message = failure.Reason === 30 ? '' : (failure.Message || '').trim();
+            const key = JSON.stringify([isStep, failure.Reason, message]);
+            if (!groups.has(key)) {
+                groups.set(key, { isStep: isStep, reason: failure.Reason, message: message, jobId: failure.JobId, parts: [] });
+            }
+
+            groups.get(key).parts.push(isStep ? 0 : failure.ElementIndex + 1);
+        }
+
+        const list = createNodeElement('ul', 'digi-node-workflow-failures');
+        for (const group of Array.from(groups.values()).sort(function (first, second) { return second.parts.length - first.parts.length; })) {
+            const line = document.createElement('li');
+            const which = group.isStep ? 'The step' : `${group.parts.length.toLocaleString()} ${group.parts.length === 1 ? 'tile' : 'tiles'}`;
+            const write = function (words) { line.textContent = `${which}: ${words.replace(/\.+$/, '')}.`; };
+            write(group.message || (nodeJobReasonTexts[group.reason] || 'it failed').replace(/^it /, ''));
+            if (!group.isStep) {
+                line.title = `Tiles ${group.parts.sort(function (first, second) { return first - second; }).join(', ')}`;
+            }
+
+            if (group.reason === 30 && group.jobId) {
+                fetchNodeJson(`${baseUrl()}/user/nodes/jobs/item?id=${encodeURIComponent(group.jobId)}`).then(function (result) {
+                    const job = result.ok && result.data ? result.data.NodeJob : null;
+                    if (job && job.MemoryLimitMiB > 0) {
+                        write(`needed more than ${nodeGigabytesText(job.MemoryLimitMiB)} GB`);
+                    }
+                });
+            }
+
+            list.appendChild(line);
+        }
+
+        // The server lists at most 200 failures of a step.
+        if (failures.length > 0 && step.FailedCount > failures.length) {
+            const more = document.createElement('li');
+            more.textContent = `${(step.FailedCount - failures.length).toLocaleString()} more failed.`;
+            list.appendChild(more);
+        }
+
+        return list;
+    }
+
+    /**
+     * The Save button of the run form and of a finished run (25 \u00a76): it asks for a name and saves
+     * what its source names. A name already used asks whether to replace that setup.
+     *
+     * @param {{setups: function(): Object[], saved: function(): Promise<void>}} context - The saved setups around it.
+     * @param {function(): Object|null} source - The members of the request besides the name, or null when there is nothing to save.
+     * @returns {HTMLElement} The control.
+     */
+    function createNodeSetupSaver(context, source) {
+        const element = createNodeElement('div', 'digi-node-setup-save');
+        const panel = createNodeElement('div', 'digi-node-setup-name');
+        const label = createNodeElement('label', 'settings-field-label');
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 60;
+        input.autocomplete = 'off';
+        label.append(document.createTextNode('Name of the setup'), input);
+        const message = createNodeElement('p', 'digi-node-reason');
+        message.setAttribute('role', 'status');
+        message.hidden = true;
+        // The name the user was asked to confirm replacing.
+        let replaced = null;
+
+        function say(text) {
+            message.textContent = text;
+            message.hidden = !text;
+        }
+
+        const openButton = createNodeButton('Save', async function () {
+            say('');
+            panel.hidden = false;
+            openButton.hidden = true;
+            input.focus();
+        }, 'gis-button-secondary');
+
+        function close() {
+            replaced = null;
+            confirmButton.textContent = 'Save setup';
+            panel.hidden = true;
+            openButton.hidden = false;
+        }
+
+        async function save() {
+            const name = input.value.trim();
+            if (!name || Array.from(name).length > 60) {
+                say(name ? 'A name has at most 60 characters.' : 'Type a name.');
+                return;
+            }
+
+            const content = source();
+            if (!content) {
+                say('Check the values first.');
+                return;
+            }
+
+            const existing = context.setups()
+                .map(function (item) { return item.NodeRunSetup || {}; })
+                .find(function (setup) { return (setup.Name || '').toLowerCase() === name.toLowerCase(); });
+            if (existing && replaced !== name) {
+                replaced = name;
+                confirmButton.textContent = 'Replace';
+                say(`A setup named \u201c${existing.Name}\u201d exists. Press Replace to save over it.`);
+                return;
+            }
+
+            // The wire names of the upstream's NodeRunSetupRequest; Id goes into the path of an update.
+            const body = Object.assign(existing ? { Id: existing.Id, Name: name } : { Name: name }, content);
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/setups${existing ? '/update' : ''}`, body);
+            if (result.ok) {
+                close();
+                input.value = '';
+                say('Saved.');
+                await context.saved();
+            } else if (result.status !== 401) {
+                say(result.status === 409 ? 'Not saved: this name is used, or you already have as many setups as allowed.'
+                    : result.status === 400 ? 'Not saved: the server refused it. Check the values.'
+                        : 'Not saved. Try again later.');
+            }
+        }
+
+        const confirmButton = createNodeButton('Save setup', save);
+        const cancelButton = createNodeButton('Cancel', async function () {
+            say('');
+            close();
+        }, 'gis-button-secondary');
+
+        input.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                save();
+            }
+        });
+
+        panel.hidden = true;
+        panel.append(label, confirmButton, cancelButton);
+        element.append(openButton, panel, message);
+        return element;
     }
 
     /**
@@ -3642,15 +3966,20 @@ const digiUser = (function () {
         const logBlock = block('Log (last 200 lines)', logElement);
         const historyElement = createNodeElement('ul', 'digi-node-history');
         const historyBlock = block('History', historyElement);
-        element.append(note, facts, errorElement, resultBlock, logBlock, historyBlock);
+        let current = null;
+        const saver = createNodeSetupSaver(context, function () { return current ? { JobId: current.Id } : null; });
+        saver.hidden = true;
+        element.append(note, facts, errorElement, saver, resultBlock, logBlock, historyBlock);
 
         let loading = false;
         let loaded = '';
         let historyLoaded = '';
         let resultShown = null;
 
-        function showFacts(job) {
+        function showFacts(job, measures) {
             facts.textContent = '';
+            current = job;
+            saver.hidden = !(job.Status >= 10);
 
             function fact(label, value) {
                 if (!value) {
@@ -3683,6 +4012,8 @@ const digiUser = (function () {
             fact(Number.isNaN(finished) ? 'Running for' : 'Ran for',
                 Number.isNaN(started) || (Number.isNaN(finished) && job.Status !== 3 && job.Status !== 4) ? '' : formatDuration((Number.isNaN(finished) ? Date.now() : finished) - started));
             fact('Attempts', job.Attempts > 1 ? String(job.Attempts) : '');
+            fact('Estimated', nodeEstimateOutcomeText(job.Estimate, job.StartedAt, job.FinishedAt));
+            fact('Used', job.Status >= 10 && !Number.isNaN(started) ? nodeMeasuresText(job, measures) : '');
 
             const error = [job.ErrorType, job.ErrorMessage].filter(Boolean).join(': ');
             errorElement.textContent = error;
@@ -3773,7 +4104,7 @@ const digiUser = (function () {
 
                 loaded = signature;
                 note.hidden = true;
-                showFacts(details.NodeJob);
+                showFacts(details.NodeJob, details.Measures);
                 showLog(details.LogLines);
                 await showResult(details.NodeJob.ResultJson);
                 await showHistory(details.NodeJob);
@@ -3887,9 +4218,10 @@ const digiUser = (function () {
      * the server stored, and its result files with Download and Keep. Everything from the server is
      * written as text.
      *
+     * @param {{setups: function(): Object[], saved: function(): Promise<void>}} context - The saved setups around it.
      * @returns {{element: HTMLElement, refresh: function(Object, Object=): Promise<void>}} The panel; refresh takes the details the list already read, or reads them when the workflow changed.
      */
-    function createNodeWorkflowDetails() {
+    function createNodeWorkflowDetails(context) {
         const element = createNodeElement('div', 'digi-node-job-details');
         element.hidden = true;
 
@@ -3911,7 +4243,10 @@ const digiUser = (function () {
 
         const stepsBlock = block('Steps', stepsElement);
         const outputsBlock = block('Result files', outputsElement);
-        element.append(note, facts, stepsBlock, outputsBlock);
+        let current = null;
+        const saver = createNodeSetupSaver(context, function () { return current ? { WorkflowId: current.Id } : null; });
+        saver.hidden = true;
+        element.append(note, facts, saver, stepsBlock, outputsBlock);
 
         let loading = false;
         let loaded = '';
@@ -3938,6 +4273,7 @@ const digiUser = (function () {
             fact('Created', formatDateTime(workflow.CreatedAt));
             fact('Finished', workflow.FinishedAt ? formatDateTime(workflow.FinishedAt) : '');
             fact('Ran for', workflow.FinishedAt ? formatDuration(Date.parse(workflow.FinishedAt) - Date.parse(workflow.CreatedAt || '')) : '');
+            fact('Estimated', nodeEstimateOutcomeText(workflow.Estimate, workflow.CreatedAt, workflow.FinishedAt));
             fact('Parameters', details.ParametersJson);
         }
 
@@ -3967,18 +4303,8 @@ const digiUser = (function () {
                 }
             }
 
-            const failures = step.Failures || [];
-            if (failures.length > 0) {
-                const list = createNodeElement('ul', 'digi-node-workflow-failures');
-                for (const failure of failures) {
-                    const line = document.createElement('li');
-                    const which = Number.isFinite(failure.ElementIndex) ? `Part ${failure.ElementIndex + 1}` : 'The step';
-                    const reason = nodeJobReasonTexts[failure.Reason] || 'it failed';
-                    line.textContent = `${which}${failure.ElementCount > 1 ? ` (${failure.ElementCount} items)` : ''}: ${reason}${failure.Message ? ` \u2014 ${failure.Message}` : ''}`;
-                    list.appendChild(line);
-                }
-
-                item.appendChild(list);
+            if ((step.Failures || []).length > 0) {
+                item.appendChild(createNodeFailureList(step));
             }
 
             return item;
@@ -4051,8 +4377,11 @@ const digiUser = (function () {
         function show(workflow, details) {
             note.hidden = true;
 
+            current = workflow;
+            saver.hidden = !(workflow.Status >= 10);
+
             // Rebuilt only on a change, so a button keeps the focus between rounds.
-            const signature = JSON.stringify(details);
+            const signature = JSON.stringify([workflow.Status, workflow.FinishedAt, details]);
             if (signature === shown) {
                 return;
             }
@@ -4114,8 +4443,11 @@ const digiUser = (function () {
      * [data-role="run-script"] (select), [data-role="run-requirements"], [data-role="run-parameters"]
      * (the generated fields), [data-role="run-json"] holding [data-role="run-input"] (the input as JSON,
      * for a schema the form cannot show), [data-role="run-machine"] (select), [data-role="run-fit"]
-     * (the marks as a list), [data-role="run-submit"] (button), [data-role="run-reason"] (why it is
-     * unavailable) and [data-role="run-message"] (the outcome).
+     * (the marks as a list), [data-role="run-estimate"] (what the run would need), [data-role="run-trial"]
+     * (the button that tries a few tiles), [data-role="run-submit"] (button), [data-role="run-save"]
+     * (where Save goes), [data-role="run-setup"] (what differs of an opened setup), [data-role="run-reason"]
+     * (why it is unavailable) and [data-role="run-message"] (the outcome).
+     * The saved setups (25 \u00a76) stand in [data-role="setups"], with [data-role="setups-empty"].
      * Polls as 10 §2.3 asks: every 3 s while a job starts, runs or stops, every 10 s while jobs
      * only wait, every 30 s otherwise.
      *
@@ -4141,6 +4473,12 @@ const digiUser = (function () {
         const fitList = section.querySelector('[data-role="run-fit"]');
         const reasonElement = section.querySelector('[data-role="run-reason"]');
         const messageElement = section.querySelector('[data-role="run-message"]');
+        const estimateElement = section.querySelector('[data-role="run-estimate"]');
+        const trialButton = section.querySelector('[data-role="run-trial"]');
+        const saveElement = section.querySelector('[data-role="run-save"]');
+        const setupNotice = section.querySelector('[data-role="run-setup"]');
+        const setupsElement = section.querySelector('[data-role="setups"]');
+        const setupsEmptyElement = section.querySelector('[data-role="setups-empty"]');
 
         // Names by id; null marks an id the server no longer lists, so it is not asked for again.
         const machineNames = {};
@@ -4153,8 +4491,15 @@ const digiUser = (function () {
         const context = {
             treeUrl: (listElement && listElement.getAttribute('data-json-tree')) || `${baseUrl()}/js/json-tree.js`,
             packageOf: function (id) { return packageInfos[id] || null; },
-            machineOf: function (id) { return machineNames[id] || 'Removed machine'; }
+            machineOf: function (id) { return machineNames[id] || 'Removed machine'; },
+            setups: function () { return setups; },
+            saved: function () { return loadSetups(); }
         };
+
+        // The saved setups, and the statuses of the list at the last round: a run that changed them
+        // changed what a setup shows as its last run, and what the next estimate rests on.
+        let setups = [];
+        let runsSignature = null;
 
         // ?job=<id> (10 §2.3): that job stands in the list, open, however old it is.
         const linkedParameter = (new URLSearchParams(window.location.search).get('job') || '').toLowerCase();
@@ -4289,6 +4634,17 @@ const digiUser = (function () {
                     return { id: nodePackage.Id, name: { name: manifest.Name || 'Script', version: manifest.Version || '', sha256: nodePackage.Sha256 || '' } };
                 });
 
+            const statuses = all.map(function (item) { return `${item.key}:${item.value.Status}`; }).join(',');
+            if (statuses !== runsSignature) {
+                if (runsSignature !== null) {
+                    estimateSignature = '';
+                    scheduleEstimate();
+                }
+
+                runsSignature = statuses;
+                await loadSetups();
+            }
+
             if (rows) {
                 rows.show(items, function (item) { return item.key; });
 
@@ -4367,6 +4723,60 @@ const digiUser = (function () {
             const line = createNodeElement('div', 'digi-node-job-line');
             line.append(progress, message);
 
+            // A job that needed more memory than it may use says so, and offers to run it with more when
+            // the server says a machine can take that (25 \u00a72).
+            const memory = createNodeElement('div', 'digi-node-memory');
+            memory.hidden = true;
+            let memorySignature = '';
+
+            async function showMemory() {
+                const isMemory = job.Status === 11 && job.Reason === 30;
+                memory.hidden = !isMemory;
+                const signature = `${job.Id}|${job.FinishedAt}`;
+                if (!isMemory || signature === memorySignature) {
+                    return;
+                }
+
+                memorySignature = signature;
+                const sentence = createNodeElement('p', 'digi-node-reason');
+                sentence.textContent = nodeMemoryLimitText(job.MemoryLimitMiB);
+                memory.textContent = '';
+                memory.appendChild(sentence);
+
+                const result = await fetchNodeJson(`${baseUrl()}/user/nodes/jobs/item?id=${encodeURIComponent(job.Id)}`);
+                if (!result.ok || !result.data) {
+                    memorySignature = '';
+                    return;
+                }
+
+                const rerun = result.data.MemoryRerun;
+                if (!rerun) {
+                    return;
+                }
+
+                const note = createNodeElement('p', 'digi-node-reason');
+                note.setAttribute('role', 'status');
+                if (!rerun.IsPossible) {
+                    note.textContent = rerun.Message || '';
+                    memory.appendChild(note);
+                    return;
+                }
+
+                // One requestId for this row, so a click repeated on a slow link starts one job.
+                const requestId = newNodeRequestId();
+                const button = createNodeButton(`Run again with ${nodeGigabytesText(rerun.MemoryMiB)} GB`, async function () {
+                    note.textContent = '';
+                    // The wire names of UserNodeJobRerunParameter.
+                    const answer = await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: job.Id, MemoryLimitMiB: rerun.MemoryMiB, RequestId: requestId });
+                    if (answer.ok) {
+                        await poll.refresh();
+                    } else if (answer.status !== 401) {
+                        note.textContent = runRefusalText(answer.status);
+                    }
+                });
+                memory.append(button, note);
+            }
+
             const cancelButton = createNodeButton('Cancel', async function () {
                 // The wire name of UserNodeJobCancelParameter.
                 await postNodeJson(`${baseUrl()}/user/nodes/jobs/cancel`, { Id: job.Id });
@@ -4382,7 +4792,7 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(cancelButton, rerunButton, toggle);
             head.append(title, actions);
-            row.append(head, line, approval.element, details.element);
+            row.append(head, line, memory, approval.element, details.element);
 
             function update(item) {
                 job = item.value;
@@ -4425,6 +4835,7 @@ const digiUser = (function () {
                 line.hidden = progress.hidden && message.hidden;
                 cancelButton.hidden = !(job.Status === 1 || job.Status === 2 || job.Status === 3 || job.Status === 4);
                 rerunButton.hidden = !(job.Status === 11 || job.Status === 12 || job.Status === 13);
+                showMemory();
             }
 
             return { element: row, update: update, open: function () { setOpen(true); } };
@@ -4442,7 +4853,10 @@ const digiUser = (function () {
             const name = createNodeElement('span', 'digi-node-name');
             const state = createNodeElement('span', 'digi-node-job-state');
             const badge = createNodeElement('span', 'digi-node-badge');
-            title.append(name, badge, state);
+            const trialBadge = createNodeElement('span', 'digi-node-badge');
+            trialBadge.textContent = 'Trial';
+            trialBadge.hidden = true;
+            title.append(name, trialBadge, badge, state);
             const approval = createNodeApprovalCard('workflow', function () { poll.refresh(); });
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
@@ -4451,7 +4865,111 @@ const digiUser = (function () {
             toggle.title = 'Details';
             toggle.setAttribute('aria-expanded', 'false');
 
-            const panel = createNodeWorkflowDetails();
+            const panel = createNodeWorkflowDetails(context);
+
+            // A finished trial (25 \u00a73.3): what failed first, then what everything would need and the
+            // button that runs it.
+            const trial = createNodeElement('div', 'digi-node-trial');
+            trial.hidden = true;
+            let trialSignature = '';
+
+            async function showTrial() {
+                const isEnded = !!workflow.IsTrial && workflow.Status >= 10;
+                trial.hidden = !isEnded;
+                const signature = `${workflow.Id}|${workflow.Status}|${workflow.FailedCount}`;
+                if (!isEnded || signature === trialSignature) {
+                    return;
+                }
+
+                trialSignature = signature;
+                const trialled = workflow;
+                const read = await fetchNodeJson(`${baseUrl()}/user/nodes/workflows/item?id=${encodeURIComponent(trialled.Id)}`);
+                if (!read.ok || !read.data) {
+                    trialSignature = '';
+                    return;
+                }
+
+                const paragraph = function (text, className) {
+                    const element = createNodeElement('p', className || 'digi-node-reason');
+                    element.textContent = text;
+                    return element;
+                };
+
+                trial.textContent = '';
+                const failed = trialled.Status !== 10 || trialled.FailedCount > 0;
+                if (failed) {
+                    trial.appendChild(paragraph(trialled.Status === 12 ? 'The trial was canceled before it finished.' : 'The trial did not succeed. Check what failed before running everything.', 'digi-node-warning'));
+                    for (const step of (read.data.Steps || []).filter(function (item) { return (item.Failures || []).length > 0; })) {
+                        trial.append(paragraph(step.PackageName || step.StepId || 'Step'), createNodeFailureList(step));
+                    }
+                }
+
+                const estimate = createNodeElement('div', 'digi-node-estimate');
+                estimate.hidden = true;
+
+                const request = { Name: trialled.Name, Version: trialled.Version, ParametersJson: read.data.ParametersJson, Target: trialled.Target };
+                if (trialled.Target === 1) {
+                    request.NodeId = trialled.NodeId;
+                }
+
+                const note = paragraph('');
+                note.setAttribute('role', 'status');
+                const requestId = newNodeRequestId();
+
+                async function runAll() {
+                    note.textContent = '';
+                    const body = Object.assign({ RequestId: requestId }, request);
+                    const result = await postNodeJson(`${baseUrl()}/user/nodes/workflows`, body);
+                    if (result.ok) {
+                        note.textContent = 'Workflow started.';
+                        await poll.refresh();
+                    } else if (result.status !== 401) {
+                        note.textContent = nodeWorkflowRefusalText(result.status);
+                    }
+                }
+
+                const question = createNodeElement('div', 'digi-node-trial-question');
+                question.hidden = true;
+                const runButton_Trial = createNodeButton('Run everything', async function () {
+                    if (failed) {
+                        question.hidden = false;
+                        runButton_Trial.hidden = true;
+                        return;
+                    }
+
+                    await runAll();
+                });
+                question.append(
+                    paragraph('Some of the trial failed. Run everything anyway?'),
+                    createNodeButton('Run everything anyway', async function () {
+                        question.hidden = true;
+                        runButton_Trial.hidden = false;
+                        await runAll();
+                    }),
+                    createNodeButton('Not now', async function () {
+                        question.hidden = true;
+                        runButton_Trial.hidden = false;
+                    }, 'gis-button-secondary'));
+
+                trial.append(estimate, runButton_Trial, question, note);
+
+                // An estimate counts against the allowance of an hour, so only a fresh trial asks for one.
+                if (Date.now() - Date.parse(trialled.FinishedAt || '') > 24 * 60 * 60 * 1000) {
+                    return;
+                }
+
+                const answer = await postNodeJson(`${baseUrl()}/user/nodes/estimates`, {
+                    Workflow: request.Name, Version: request.Version, ParametersJson: request.ParametersJson, Target: request.Target, NodeId: request.NodeId
+                });
+                if (answer.ok && answer.data) {
+                    estimate.appendChild(paragraph('Everything:'));
+                    for (const text of nodeEstimateLines(answer.data, false)) {
+                        estimate.appendChild(paragraph(text));
+                    }
+
+                    estimate.hidden = false;
+                }
+            }
 
             function setOpen(open) {
                 panel.element.hidden = !open;
@@ -4529,7 +5047,7 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(cancelButton, rerunButton, toggle);
             head.append(title, actions);
-            row.append(head, line, approval.element, refusal, panel.element);
+            row.append(head, line, approval.element, refusal, trial, panel.element);
 
             function update(item) {
                 workflow = item.value;
@@ -4565,8 +5083,11 @@ const digiUser = (function () {
 
                 // A waiting request is ended with Deny, on its card.
                 cancelButton.hidden = workflow.Status !== 3;
-                rerunButton.hidden = !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
+                // A trial is followed by "Run everything", never by a plain repeat.
+                rerunButton.hidden = !!workflow.IsTrial || !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
                 rerunButton.textContent = workflow.FailedCount > 0 ? 'Run the missing ones again' : 'Run again';
+                trialBadge.hidden = !workflow.IsTrial;
+                showTrial();
 
                 if (!panel.element.hidden) {
                     panel.refresh(workflow, details);
@@ -4613,6 +5134,13 @@ const digiUser = (function () {
         let sending = false;
         let machineSignature = '';
         let preferredMachine = '';
+        // The estimate the form shows belongs to this request; '' asks again.
+        let estimateSignature = '';
+        let estimateTimer = null;
+        let estimateSequence = 0;
+        let trialElementCount = null;
+        // The setup the form was opened from, and the choice it was opened for.
+        let openedSetup = null;
         let resolveFirstAnnouncement = null;
         const firstAnnouncement = new Promise(function (resolve) { resolveFirstAnnouncement = resolve; });
 
@@ -4672,6 +5200,100 @@ const digiUser = (function () {
             }
 
             setNodeDisabledReason(runButton, reasonElement, reason);
+
+            const choice = choices === null ? null : selectedChoice();
+            const isTrialable = !!(choice && choice.trial);
+            runButton.textContent = isTrialable ? 'Run everything' : 'Run';
+            if (trialButton) {
+                trialButton.hidden = !isTrialable;
+                trialButton.textContent = trialElementCount === 1 ? 'Try 1 tile first' : `Try ${trialElementCount || 'a few'} tiles first`;
+                setNodeDisabledReason(trialButton, null, reason);
+            }
+
+            scheduleEstimate();
+        }
+
+        // What the form would send, without the request's own members; null while nothing is chosen.
+        function formContent() {
+            const choice = scriptSelect && choices !== null ? selectedChoice() : null;
+            if (!choice) {
+                return null;
+            }
+
+            const input = readInput();
+            const machineValue = machineSelect ? machineSelect.value : 'OwnNodes';
+            // Target is the number of the NodeJobTarget.
+            const target = machineValue === 'OwnNodes' ? 2 : 1;
+            return { choice: choice, definition: choice.definition || null, json: input.json, errors: input.errors, target: target, nodeId: target === 1 ? machineValue : undefined };
+        }
+
+        // The members of NodeEstimateRequest and of the content of NodeRunSetupRequest, the same for both.
+        function contentBody(content) {
+            return content.definition
+                ? { Workflow: content.definition.Name, Version: content.definition.Version, ParametersJson: content.json, Target: content.target, NodeId: content.nodeId }
+                : { PackageId: content.choice.value, ParametersJson: content.json, Target: content.target, NodeId: content.nodeId };
+        }
+
+        function estimateKey() {
+            // A form hidden for want of a machine asks for nothing.
+            const content = formElement && formElement.hidden ? null : formContent();
+            return !content || content.errors.length > 0 ? '' : JSON.stringify(contentBody(content));
+        }
+
+        function hideEstimate() {
+            estimateElement.textContent = '';
+            estimateElement.hidden = true;
+        }
+
+        // The server creates nothing for an estimate but counts it against an allowance of an hour, so
+        // it is asked once the form has stood still, and only when what it would send changed.
+        function scheduleEstimate() {
+            if (!estimateElement) {
+                return;
+            }
+
+            window.clearTimeout(estimateTimer);
+            estimateTimer = window.setTimeout(readEstimate, 1000);
+        }
+
+        async function readEstimate() {
+            const content = formContent();
+            const key = estimateKey();
+            if (!key) {
+                estimateSignature = '';
+                estimateSequence += 1;
+                hideEstimate();
+                return;
+            }
+
+            if (key === estimateSignature) {
+                return;
+            }
+
+            estimateSignature = key;
+            const sequence = ++estimateSequence;
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/estimates`, JSON.parse(key));
+            if (sequence !== estimateSequence) {
+                return;
+            }
+
+            hideEstimate();
+            if (!result.ok || !result.data) {
+                // A lost answer is asked for again with the next change or round.
+                if (result.status === 0 || result.status >= 500) {
+                    estimateSignature = '';
+                }
+
+                return;
+            }
+
+            for (const text of nodeEstimateLines(result.data, !!content.choice.trial)) {
+                const paragraph = document.createElement('p');
+                paragraph.textContent = text;
+                estimateElement.appendChild(paragraph);
+            }
+
+            estimateElement.hidden = false;
         }
 
         function renderMachines() {
@@ -4777,6 +5399,14 @@ const digiUser = (function () {
                 jsonElement.hidden = controls !== null;
             }
 
+            openedSetup = null;
+            showSetupNotice(null);
+            if (estimateElement) {
+                estimateSequence += 1;
+                estimateSignature = '';
+                hideEstimate();
+            }
+
             if (requirementsElement) {
                 requirementsElement.textContent = definition ? nodeWorkflowStepsText(definition) : nodeRequirementsText(manifest.Requirements);
                 requirementsElement.hidden = !requirementsElement.textContent;
@@ -4810,8 +5440,11 @@ const digiUser = (function () {
             }
 
             const label = function (name, version) { return `${name}${version ? ` ${version}` : ''}`; };
+            const trials = (definitionResult.data && definitionResult.data.TrialWorkflows) || [];
+            trialElementCount = (definitionResult.data && definitionResult.data.TrialElementCount) || null;
             const workflows = ((definitionResult.data && definitionResult.data.NodeWorkflows) || []).map(function (definition) {
-                return { value: `workflow:${definition.Name}@${definition.Version}`, label: label(definition.Name || 'Workflow', definition.Version), definition: definition };
+                const key = `${definition.Name}@${definition.Version}`;
+                return { value: `workflow:${key}`, label: label(definition.Name || 'Workflow', definition.Version), definition: definition, trial: trials.indexOf(key) !== -1 };
             });
             const scripts = (result.data.NodePackages || []).map(function (nodePackage) {
                 const manifest = nodePackage.Manifest || {};
@@ -4848,6 +5481,8 @@ const digiUser = (function () {
                 const machine = overview.Node || {};
                 machineNames[machine.Id] = nodeDisplayName(machine);
             }
+
+            showSetups();
 
             // Nothing to run on: the form gives way to a pointer to the Machines section.
             if (formElement && noMachineElement) {
@@ -4936,7 +5571,28 @@ const digiUser = (function () {
 
         // A message is about what was sent or refused; it goes as soon as the form is changed.
         if (formElement) {
-            formElement.addEventListener('input', function () { showMessage(''); });
+            const changed = function () {
+                showMessage('');
+                if (estimateElement && estimateKey() !== estimateSignature) {
+                    estimateSequence += 1;
+                    estimateSignature = '';
+                    hideEstimate();
+                }
+
+                scheduleEstimate();
+            };
+
+            formElement.addEventListener('input', function (event) {
+                // The name of a setup and the search of a county are not values of the run.
+                if (event.target.type !== 'search' && !event.target.closest('.digi-node-setup-save')) {
+                    changed();
+                }
+            });
+            formElement.addEventListener('change', function (event) {
+                if (event.target !== scriptSelect && !event.target.closest('.digi-node-setup-save')) {
+                    changed();
+                }
+            });
         }
 
         if (machineSelect) {
@@ -4952,59 +5608,361 @@ const digiUser = (function () {
 
         if (runButton) {
             updateRun();
+            runButton.addEventListener('click', function () { startRun(false); });
+        }
 
-            runButton.addEventListener('click', async function () {
-                const choice = scriptSelect ? selectedChoice() : null;
-                const machineValue = machineSelect ? machineSelect.value : 'OwnNodes';
-                if (!choice || sending) {
-                    return;
+        if (trialButton) {
+            trialButton.addEventListener('click', function () { startRun(true); });
+        }
+
+        if (saveElement) {
+            saveElement.appendChild(createNodeSetupSaver(context, function () {
+                const content = formContent();
+                if (!content) {
+                    return null;
                 }
 
-                const input = readInput();
-                if (input.errors.length > 0) {
-                    showMessage(input.errors, true);
-                    return;
+                if (content.errors.length > 0) {
+                    showMessage(content.errors, true);
+                    return null;
                 }
 
-                // The wire names of the upstream's NodeJobCreateRequest (PackageId, InputJson) and
-                // NodeWorkflowCreateRequest (Name, Version, ParametersJson), both with Target, NodeId
-                // and RequestId; the inputs travel as JSON text. Target is the number of the NodeJobTarget.
-                const definition = choice.definition || null;
-                const target = machineValue === 'OwnNodes' ? 2 : 1;
-                const body = definition
-                    ? { Name: definition.Name, Version: definition.Version, Target: target, ParametersJson: input.json }
-                    : { PackageId: choice.value, Target: target, InputJson: input.json };
+                return contentBody(content);
+            }));
+        }
 
-                if (body.Target === 1) {
-                    body.NodeId = machineValue;
+        // Sends what the form holds: the whole run, or a trial of a few tiles (25 §3.3).
+        async function startRun(trial) {
+            const content = formContent();
+            if (!content || sending) {
+                return;
+            }
+
+            if (content.errors.length > 0) {
+                showMessage(content.errors, true);
+                return;
+            }
+
+            // The wire names of the upstream's NodeJobCreateRequest (PackageId, InputJson) and
+            // NodeWorkflowCreateRequest (Name, Version, ParametersJson, Trial), both with Target,
+            // NodeId, RequestId, SetupId and SetupConfirmed; the inputs travel as JSON text.
+            const definition = content.definition;
+            const body = definition
+                ? { Name: definition.Name, Version: definition.Version, Target: content.target, ParametersJson: content.json }
+                : { PackageId: content.choice.value, Target: content.target, InputJson: content.json };
+
+            if (content.target === 1) {
+                body.NodeId = content.nodeId;
+            }
+
+            if (trial) {
+                body.Trial = true;
+            } else if (openedSetup && openedSetup.value === content.choice.value) {
+                // The user saw what differs of the setup: the run counts as its next one.
+                body.SetupId = openedSetup.id;
+                body.SetupConfirmed = true;
+            }
+
+            const run = JSON.stringify(body);
+            if (!pendingRun || pendingRun.run !== run) {
+                pendingRun = { run: run, requestId: newNodeRequestId() };
+            }
+
+            body.RequestId = pendingRun.requestId;
+
+            sending = true;
+            showMessage('');
+            updateRun();
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/${definition ? 'workflows' : 'jobs'}`, body);
+            sending = false;
+            updateRun();
+
+            // A lost answer and a server failure say nothing about the job; anything else does.
+            if (result.ok || (result.status >= 400 && result.status < 500)) {
+                pendingRun = null;
+            }
+
+            if (result.ok) {
+                showMessage(trial ? 'Trial started.' : definition ? 'Workflow started.' : 'Job created.', false);
+                if (body.SetupId) {
+                    openedSetup = null;
+                    showSetupNotice(null);
                 }
 
+                await poll.refresh();
+                if (body.SetupId) {
+                    await loadSetups();
+                }
+            } else if (result.status !== 401) {
+                showMessage(definition ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status), true);
+            }
+        }
+
+        // The saved setups (25 §6).
+        const setupRows = setupsElement ? createNodeRows(setupsElement, createSetupRow) : null;
+
+        async function loadSetups() {
+            if (!setupRows) {
+                return;
+            }
+
+            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/setups`);
+            if (!result.ok || !result.data) {
+                // A service without setups has no card.
+                if (result.status === 404) {
+                    setupsElement.closest('section').hidden = true;
+                }
+
+                return;
+            }
+
+            setups = result.data.NodeRunSetups || [];
+            showSetups();
+        }
+
+        function showSetups() {
+            if (!setupRows) {
+                return;
+            }
+
+            setupRows.show(setups, function (item) { return item.NodeRunSetup.Id; });
+            if (setupsEmptyElement) {
+                setupsEmptyElement.hidden = setups.length > 0;
+            }
+        }
+
+        function showSetupNotice(item, unused) {
+            if (!setupNotice) {
+                return;
+            }
+
+            setupNotice.textContent = '';
+            setupNotice.hidden = !item;
+            if (!item) {
+                return;
+            }
+
+            const heading = document.createElement('p');
+            heading.textContent = `Opened from the saved setup \u201c${item.NodeRunSetup.Name}\u201d. Check it, then run.`;
+            setupNotice.appendChild(heading);
+
+            const lines = (item.Differences || []).map(function (difference) { return difference.Message; })
+                .concat((unused || []).length > 0 ? [`No longer used: ${unused.join(', ')}.`] : []);
+            if (lines.length > 0) {
+                const list = createNodeElement('ul', 'digi-node-warning');
+                for (const text of lines) {
+                    const line = document.createElement('li');
+                    line.textContent = text;
+                    list.appendChild(line);
+                }
+
+                setupNotice.appendChild(list);
+            }
+        }
+
+        // Fills the run form with a setup: the newest version, its values, its machine, and marks on
+        // what needs a look. False when what it runs is no longer offered.
+        function openSetup(item) {
+            const setup = item.NodeRunSetup;
+            const value = setup.WorkflowName ? `workflow:${setup.WorkflowName}@${item.Version}` : item.PackageId;
+            if (!(choices || []).some(function (choice) { return choice.value === value; })) {
+                return false;
+            }
+
+            preferredMachine = setup.Target === 1 ? setup.NodeId : 'OwnNodes';
+            scriptSelect.value = value;
+            showScript();
+
+            let values = {};
+            try {
+                values = JSON.parse(setup.ParametersJson || '{}') || {};
+            } catch (error) {
+                values = {};
+            }
+
+            let unused = [];
+            if (controls === null) {
+                if (inputArea) {
+                    inputArea.value = setup.ParametersJson || '{}';
+                }
+            } else {
+                // NewVersion is the server's NodeRunSetupChange 1.
+                const isNewVersion = (item.Differences || []).some(function (difference) { return difference.Change === 1; });
+                const names = new Set(controls.map(function (control) { return control.name; }));
+                unused = Object.keys(values).filter(function (name) { return !names.has(name); });
+                for (const control of controls) {
+                    if (Object.prototype.hasOwnProperty.call(values, control.name)) {
+                        if (!control.set(values[control.name])) {
+                            control.mark(`The saved value ${JSON.stringify(values[control.name])} cannot be chosen here: check it.`);
+                        } else if (control.read().error) {
+                            control.mark(control.read().error);
+                        }
+                    } else if (control.read().error) {
+                        control.mark('Needs an answer.');
+                    } else if (isNewVersion && control.read().value !== undefined) {
+                        control.mark('Not in the setup: check the value.');
+                    }
+                }
+            }
+
+            openedSetup = { id: setup.Id, value: value };
+            showSetupNotice(item, unused);
+            updateRun();
+            formElement.scrollIntoView({ block: 'start' });
+            scriptSelect.focus({ preventScroll: true });
+            return true;
+        }
+
+        function createSetupRow() {
+            let item = {};
+            // The repeat of a start that has no definite answer yet keeps its requestId.
+            let pendingSetupRun = null;
+
+            const row = createNodeElement('div', 'digi-node-job');
+            const head = createNodeElement('div', 'digi-node-job-head');
+            const title = createNodeElement('span', 'digi-node-job-title');
+            const name = createNodeElement('span', 'digi-node-name');
+            const state = createNodeElement('span', 'digi-node-job-state');
+            title.append(name, state);
+            const last = createNodeElement('p', 'digi-node-reason');
+            const warnings = createNodeElement('ul', 'digi-node-warning');
+            const message = createNodeElement('p', 'digi-node-reason');
+            message.setAttribute('role', 'status');
+            message.hidden = true;
+            const parameters = createNodeElement('div', 'digi-node-job-details');
+            parameters.hidden = true;
+
+            function say(text) {
+                message.textContent = text;
+                message.hidden = !text;
+            }
+
+            function open() {
+                say('');
+                if (choices === null) {
+                    say('The scripts are not loaded yet.');
+                } else if (!openSetup(item)) {
+                    say('This script or workflow can no longer be run.');
+                }
+            }
+
+            const runButton_Setup = createNodeButton('Run', async function () {
+                say('');
+                // Without SetupConfirmed the request must be the setup as it is, and the server refuses
+                // it with 409 when anything differs from the last run.
+                const setup = item.NodeRunSetup;
+                const body = setup.WorkflowName
+                    ? { Name: setup.WorkflowName, Version: item.Version, ParametersJson: setup.ParametersJson }
+                    : { PackageId: item.PackageId, InputJson: setup.ParametersJson };
+                body.Target = setup.Target;
+                if (setup.Target === 1) {
+                    body.NodeId = setup.NodeId;
+                }
+
+                body.SetupId = setup.Id;
                 const run = JSON.stringify(body);
-                if (!pendingRun || pendingRun.run !== run) {
-                    pendingRun = { run: run, requestId: newNodeRequestId() };
+                if (!pendingSetupRun || pendingSetupRun.run !== run) {
+                    pendingSetupRun = { run: run, requestId: newNodeRequestId() };
                 }
 
-                body.RequestId = pendingRun.requestId;
-
-                sending = true;
-                showMessage('');
-                updateRun();
-                const result = await postNodeJson(`${baseUrl()}/user/nodes/${definition ? 'workflows' : 'jobs'}`, body);
-                sending = false;
-                updateRun();
-
-                // A lost answer and a server failure say nothing about the job; anything else does.
+                body.RequestId = pendingSetupRun.requestId;
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/${setup.WorkflowName ? 'workflows' : 'jobs'}`, body);
                 if (result.ok || (result.status >= 400 && result.status < 500)) {
-                    pendingRun = null;
+                    pendingSetupRun = null;
                 }
 
                 if (result.ok) {
-                    showMessage(definition ? 'Workflow started.' : 'Job created.', false);
+                    say('Started.');
                     await poll.refresh();
-                } else if (result.status !== 401) {
-                    showMessage(definition ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status), true);
+                    await loadSetups();
+                    return;
+                }
+
+                if (result.status === 409) {
+                    // Something differs since the list was read: the form says what.
+                    await loadSetups();
+                    if ((item.Differences || []).length > 0) {
+                        open();
+                        return;
+                    }
+                }
+
+                if (result.status !== 401) {
+                    say(setup.WorkflowName ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status));
                 }
             });
+
+            const openButton = createNodeButton('Open', async function () { open(); }, 'gis-button-secondary');
+
+            const deleteButton = createNodeButton('Delete', async function () {
+                const setup = item.NodeRunSetup;
+                if (!window.confirm(`Delete the saved setup "${setup.Name}"? Runs made from it stay.`)) {
+                    return;
+                }
+
+                // The wire name of UserNodeSetupRemoveParameter.
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/setups/remove`, { Id: setup.Id });
+                if (result.ok || result.status === 404) {
+                    if (openedSetup && openedSetup.id === setup.Id) {
+                        openedSetup = null;
+                        showSetupNotice(null);
+                    }
+
+                    await loadSetups();
+                } else if (result.status !== 401) {
+                    say('The setup could not be deleted. Try again later.');
+                }
+            }, 'gis-button-secondary');
+
+            const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
+            toggle.type = 'button';
+            toggle.appendChild(createNodeIcon('chevron'));
+            toggle.setAttribute('aria-label', 'Parameters of the setup');
+            toggle.title = 'Parameters';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.addEventListener('click', function () {
+                parameters.hidden = !parameters.hidden;
+                toggle.setAttribute('aria-expanded', parameters.hidden ? 'false' : 'true');
+            });
+
+            const actions = createNodeElement('span', 'digi-node-row-actions');
+            actions.append(runButton_Setup, openButton, deleteButton, toggle);
+            head.append(title, actions);
+            row.append(head, last, warnings, message, parameters);
+
+            function update(value) {
+                item = value;
+                const setup = item.NodeRunSetup;
+                const differences = item.Differences || [];
+                row.setAttribute('data-setup-id', setup.Id);
+                name.textContent = setup.Name;
+                const machine = setup.Target === 1 ? context.machineOf(setup.NodeId) : 'Any of my machines';
+                state.textContent = `${setup.WorkflowName || setup.PackageName} ${setup.Version} \u00b7 ${machine}`;
+
+                if (item.LastRunAt) {
+                    const result = nodeWorkflowStatusTexts[item.LastWorkflowStatus] || nodeJobStatusTexts[item.LastJobStatus] || '';
+                    const took = item.LastRunFinishedAt ? `took ${formatDuration(Date.parse(item.LastRunFinishedAt) - Date.parse(item.LastRunAt))}` : '';
+                    last.textContent = [`Last run ${formatAge(item.LastRunAt)}`, result, took].filter(Boolean).join(' \u00b7 ');
+                } else {
+                    last.textContent = 'Not run yet.';
+                }
+
+                warnings.textContent = '';
+                for (const difference of differences) {
+                    const line = document.createElement('li');
+                    line.textContent = difference.Message;
+                    warnings.appendChild(line);
+                }
+
+                warnings.hidden = differences.length === 0;
+                // A setup that differs from its last run is only opened, so the user sees what changed.
+                runButton_Setup.hidden = differences.length > 0;
+                // Unavailable is the server's NodeRunSetupChange 6.
+                openButton.hidden = differences.some(function (difference) { return difference.Change === 6; });
+                parameters.textContent = nodeInputText(setup.ParametersJson) || 'No parameters.';
+            }
+
+            return { element: row, update: update };
         }
 
         poll.start();

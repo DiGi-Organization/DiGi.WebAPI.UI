@@ -1089,6 +1089,73 @@
     margin: 0.5rem 0 0;
 }
 
+/* --- Estimate, trial and saved setups --- */
+.digi-node-estimate p {
+    margin: 0.2rem 0;
+    font-size: 0.9rem;
+}
+
+.digi-node-estimate {
+    margin-bottom: 0.75rem;
+}
+
+.digi-node-estimate[hidden] {
+    display: none;
+}
+
+.digi-node-warning {
+    margin: 0.25rem 0;
+    padding-left: 0.75rem;
+    border-left: 3px solid #b45309;
+    list-style: none;
+    font-size: 0.875rem;
+}
+
+.digi-node-warning[hidden] {
+    display: none;
+}
+
+.digi-node-setup-notice {
+    margin-bottom: 0.75rem;
+}
+
+.digi-node-parameter-marked {
+    padding-left: 0.5rem;
+    border-left: 3px solid #b45309;
+}
+
+.digi-node-setup-save {
+    margin-top: 0.5rem;
+}
+
+.digi-node-setup-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+
+.digi-node-setup-name[hidden] {
+    display: none;
+}
+
+.digi-node-setup-name .settings-field-label {
+    flex: 1 1 14rem;
+    margin: 0;
+}
+
+.digi-node-trial,
+.digi-node-memory {
+    margin-top: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-trial > button,
+.digi-node-trial-question button,
+.digi-node-memory button {
+    margin: 0.25rem 0.5rem 0.25rem 0;
+}
+
 /* --- Job details --- */
 /* The buttons stay on the right of a long title instead of dropping below it. */
 .digi-node-job-title {
