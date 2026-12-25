@@ -1543,6 +1543,7 @@ const digiUser = (function () {
         caption.textContent = 'Machine';
         const machineSelect = document.createElement('select');
         label.append(caption, machineSelect);
+        const estimate = createNodeElement('p', 'digi-node-request-note');
         const note = createNodeElement('p', 'digi-node-request-note');
         const reason = createNodeElement('p', 'digi-node-request-reason');
         const reasonCaption = document.createElement('span');
@@ -1569,7 +1570,7 @@ const digiUser = (function () {
         const alwaysButton = createNodeButton('Always allow', function () { return answer(true, true); }, 'gis-button-secondary');
         const actions = createNodeElement('div', 'digi-node-request-actions');
         actions.append(denyButton, runButton, alwaysButton);
-        element.append(title, input, label, note, reason, actions, message);
+        element.append(title, input, label, estimate, note, reason, actions, message);
 
         // "Always allow" says what the rule will cover: the narrowest one for the chosen target (19 §5).
         function alwaysText() {
@@ -1626,7 +1627,7 @@ const digiUser = (function () {
             machineSelect.value = request.Target === 1 ? request.NodeId : '';
 
             const scriptName = kind === 'workflow' ? [request.Name, request.Version].filter(Boolean).join(' ') : (script && script.name) || 'a script';
-            title.textContent = `${nodeAiModelName(request)} wants to run '${scriptName}'`;
+            title.textContent = `${nodeAiModelName(request)} wants to ${request.IsTrial ? 'try' : 'run'} '${scriptName}'`;
             // A rule covers signed DiGi scripts only (19 §2); a workflow of DiGi's definitions is made of them.
             alwaysButton.hidden = kind === 'job' && !(script && script.trust === 1);
             alwaysText();
@@ -1694,6 +1695,9 @@ const digiUser = (function () {
             if (!loaded) {
                 title.textContent = `${nodeAiModelName(value)} asks to run something`;
                 note.textContent = (value.Permission || {}).SharedData ? 'It may write to the shared data.' : 'Results stay private to you.';
+                const expected = nodeEstimateText(value.Estimate);
+                estimate.textContent = expected;
+                estimate.hidden = !expected;
                 const words = (value.Permission || {}).Reason || '';
                 reason.hidden = !words;
                 quote.textContent = words.length > 300 ? `${words.slice(0, 300)}\u2026` : words;
@@ -1702,6 +1706,30 @@ const digiUser = (function () {
         }
 
         return { element: element, show: show };
+    }
+
+    // What a run is expected to need, from the server's estimate (25 §3): "118 parts, about 1 h 40 min to 2 h 30 min on 2 machines".
+    // Empty when there is none. It was made for the machines the request names, not for another one chosen in the card.
+    function nodeEstimateText(value) {
+        if (!value) {
+            return '';
+        }
+
+        const parts = [];
+        if (value.ElementCount > 1) {
+            parts.push(`${value.ElementCount.toLocaleString()} parts`);
+        }
+
+        if (Number.isFinite(value.MinimumSeconds) && Number.isFinite(value.MaximumSeconds)) {
+            const minimum = formatDuration(value.MinimumSeconds * 1000);
+            const maximum = formatDuration(value.MaximumSeconds * 1000);
+            const where = value.MachineName ? ` on ${value.MachineName}` : value.MachineCount > 1 ? ` on ${value.MachineCount} machines` : '';
+            parts.push(`about ${minimum === maximum ? minimum : `${minimum} to ${maximum}`}${where}`);
+        } else {
+            parts.push(value.MachineCount === 0 ? 'no machine is free for it now' : 'no estimate of the time yet');
+        }
+
+        return `Expected: ${parts.join(', ')}.`;
     }
 
     // What an AI model may do (19 §2 and §3), by the server's NodePermissionAction, NodePermissionMode and NodePermission.
