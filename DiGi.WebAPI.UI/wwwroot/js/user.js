@@ -1768,6 +1768,14 @@ const digiUser = (function () {
         // Another section removed a machine: the list is read again.
         document.addEventListener('digi:nodes-changed', function () { poll.refresh(); });
 
+        // Another section points at a machine: its row is opened and scrolled to.
+        document.addEventListener('digi:node-open', function (event) {
+            const row = rows.get(event.detail.nodeId);
+            if (row) {
+                row.open();
+            }
+        });
+
         const rows = createNodeRows(listElement, createMachineRow);
         const banners = bannersElement ? createNodeRows(bannersElement, createBanner) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
@@ -1813,6 +1821,25 @@ const digiUser = (function () {
         async function remove(machine) {
             if (window.confirm(`Remove '${nodeDisplayName(machine)}'? It will stop running jobs immediately and must be connected again to come back.`)) {
                 await write('/user/nodes/remove', { Id: machine.Id });
+            }
+        }
+
+        // An owner clears the dispute mark with a fresh password sign-in (07 §6); the refusals are the server's.
+        async function clearDispute(machine, sayRefusal) {
+            if (!window.confirm(`Clear the dispute mark of '${nodeDisplayName(machine)}'? Jobs for 'any machine' can run on it again.`)) {
+                return;
+            }
+
+            sayRefusal('');
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/dispute/clear`, { Id: machine.Id });
+            if (result.ok) {
+                await poll.refresh();
+            } else if (result.status === 401) {
+                signInAgain();
+            } else {
+                sayRefusal(result.status === 403 ? 'Sign in with your password again to clear this mark.'
+                    : result.status === 409 ? 'Only the operator can clear this mark: it is the third within 30 days.'
+                        : 'The mark could not be cleared. Try again later.');
             }
         }
 
@@ -1940,12 +1967,36 @@ const digiUser = (function () {
 
             toggle.addEventListener('click', function () { show(detailsPanel.hidden); });
 
-            row.append(head, specLine, loadLine, detailsPanel);
+            // The mark of a server check that disagreed (07 §6), read without opening the row.
+            const dispute = createNodeElement('div', 'digi-node-dispute');
+            const disputeText = document.createElement('span');
+            const disputeRefusal = createNodeElement('p', 'digi-node-dispute-refusal');
+            disputeRefusal.setAttribute('role', 'alert');
+            function sayDisputeRefusal(message) {
+                disputeRefusal.textContent = message;
+                disputeRefusal.hidden = !message;
+            }
+
+            sayDisputeRefusal('');
+            const disputeButton = createNodeButton('Clear dispute mark', function () { return clearDispute(machine, sayDisputeRefusal); }, 'gis-button-secondary');
+            dispute.append(disputeText, disputeButton, disputeRefusal);
+
+            row.append(head, dispute, specLine, loadLine, detailsPanel);
 
             function update(value) {
                 overview = value;
                 machine = value.Node || {};
                 row.setAttribute('data-node-id', machine.Id || '');
+
+                // A member sees the mark but is not offered the button; a mark that is gone takes its refusal with it.
+                dispute.hidden = !machine.DisputedAt;
+                disputeButton.hidden = overview.Role !== 1;
+                disputeText.textContent = dispute.hidden
+                    ? ''
+                    : `Disputed since ${formatDateTime(machine.DisputedAt)}: a server check did not match the results of this machine. Jobs for 'any machine' skip it; a job that names it still runs on it.`;
+                if (dispute.hidden) {
+                    sayDisputeRefusal('');
+                }
 
                 // The display name, with the Windows name in brackets when the two differ.
                 const displayName = (machine.DisplayName || '').trim();
@@ -4044,6 +4095,7 @@ const digiUser = (function () {
 
         // The signed-in user's machines by id; null while they are not known.
         let machines = null;
+        let disputedMachines = new Set();
 
         function say(message, isError) {
             if (messageElement) {
@@ -4167,6 +4219,9 @@ const digiUser = (function () {
             }));
             const changed = JSON.stringify(Array.from(found)) !== JSON.stringify(Array.from(machines || []));
             machines = found;
+            disputedMachines = new Set((overviews || []).map(function (overview) { return overview.Node || {}; })
+                .filter(function (machine) { return machine.DisputedAt; })
+                .map(function (machine) { return machine.Id; }));
 
             if (nodeFilter && changed) {
                 const selected = nodeFilter.value;
@@ -4235,6 +4290,10 @@ const digiUser = (function () {
                 document.dispatchEvent(new CustomEvent('digi:job-open', { detail: { jobId: event.JobId } }));
             }, 'gis-button-secondary');
 
+            const machineButton = createNodeButton('Open machine', async function () {
+                document.dispatchEvent(new CustomEvent('digi:node-open', { detail: { nodeId: event.NodeId } }));
+            }, 'gis-button-secondary');
+
             const rerunButton = createNodeButton('Run again', async function () {
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: event.JobId });
                 say(result.ok ? 'The job is queued again.' : rerunRefusalText(result.status), !result.ok);
@@ -4275,7 +4334,7 @@ const digiUser = (function () {
 
             const body = createNodeElement('div', 'digi-node-event-body');
             body.append(text, head);
-            actions.append(openButton, rerunButton, disownButton, readButton);
+            actions.append(openButton, machineButton, rerunButton, disownButton, readButton);
             row.append(body, actions);
 
             function update(value) {
@@ -4285,6 +4344,10 @@ const digiUser = (function () {
                 who.textContent = nodeActorTexts[event.Actor] || 'Unknown';
                 text.textContent = event.Text || '';
                 openButton.hidden = !event.JobId;
+                // A Warning (NodeEventSeverity 3) about a machine that is marked disputed, or the clearing of such a
+                // mark (NodeEventType 45), leads to the machine's row.
+                machineButton.hidden = !(nodeListAnnounced && event.NodeId
+                    && ((event.Severity === 3 && disputedMachines.has(event.NodeId)) || (event.Type === 45 && machines !== null && machines.has(event.NodeId))));
                 // A job that failed, was cancelled or expired (the server's NodeEventType 10, 11, 12).
                 rerunButton.hidden = !(event.JobId && (event.Type === 10 || event.Type === 11 || event.Type === 12));
                 // A Security event (NodeEventSeverity 5) about a machine that is still the account's; a removal
