@@ -833,6 +833,7 @@ const digiUser = (function () {
             if (response && response.ok) {
                 showStatus('Token revoked.', false);
                 await load();
+                document.dispatchEvent(new CustomEvent('digi:tokens-changed'));
                 return;
             }
 
@@ -862,6 +863,9 @@ const digiUser = (function () {
                 const nameInput = form.elements['tokenName'];
                 const daysInput = form.elements['tokenDays'];
                 const scopeInput = form.elements['tokenScope'];
+                const modeInput = form.elements['tokenMode'];
+                // "Ask me" needs no write: a token without saved permissions already has it.
+                const mode = scopeInput && scopeInput.value === 'node.run' && modeInput ? Number(modeInput.value) : 2;
 
                 let response = null;
                 try {
@@ -884,9 +888,11 @@ const digiUser = (function () {
 
                 if (response && response.ok) {
                     let secret = '';
+                    let tokenId = null;
                     try {
                         const data = await response.json();
                         secret = data && typeof data.Token === 'string' ? data.Token : '';
+                        tokenId = data && data.AccessToken ? data.AccessToken.Id : null;
                     } catch (error) {
                         secret = '';
                     }
@@ -903,13 +909,47 @@ const digiUser = (function () {
                         nameInput.value = '';
                     }
 
-                    showStatus('Token created. Copy it now - it is not shown again.', false);
+                    let isModeSet = true;
+                    if (mode !== 2) {
+                        const written = tokenId
+                            ? await postNodeJson(`${baseUrl()}/user/nodes/ai/permissions`, { Subject: 2, AccessTokenId: tokenId, Settings: { Mode: mode }, CancelJobs: false })
+                            : { ok: false };
+                        isModeSet = written.ok;
+                    }
+
+                    showStatus(isModeSet
+                        ? 'Token created. Copy it now - it is not shown again.'
+                        : 'Token created with the mode "Ask me": the chosen mode needs a sign-in within the last hour. Copy the token now, then set the mode under AI permissions.', !isModeSet);
                     await load();
+                    document.dispatchEvent(new CustomEvent('digi:tokens-changed'));
                     return;
                 }
 
                 failure(response ? response.status : 0, 'create');
             });
+        }
+
+        // A node.run token lives at most 30 days and has a mode (19 §6).
+        const scopeSelect = form ? form.elements['tokenScope'] : null;
+        const modeSelect = form ? form.elements['tokenMode'] : null;
+        function showScope() {
+            const isRun = scopeSelect.value === 'node.run';
+            const daysSelect = form.elements['tokenDays'];
+            for (const option of daysSelect.options) {
+                option.disabled = isRun && Number(option.value) > 30;
+            }
+
+            if (isRun) {
+                daysSelect.value = '30';
+            }
+
+            section.querySelector('[data-role="token-mode"]').hidden = !isRun;
+            section.querySelector('[data-role="token-warning"]').hidden = !(isRun && modeSelect.value === '3');
+        }
+
+        if (scopeSelect && modeSelect) {
+            scopeSelect.addEventListener('change', showScope);
+            modeSelect.addEventListener('change', showScope);
         }
 
         load();
@@ -1436,6 +1476,645 @@ const digiUser = (function () {
         return element;
     }
 
+    // Who asks, by the server's NodeJobCreator and the name the token had when it asked (19 §5).
+    function nodeAiModelName(item) {
+        return (item.Permission || {}).TokenName || (item.CreatedBy === 2 ? 'The AI Assistant' : 'An AI model');
+    }
+
+    // The badge of a job or a workflow an AI model started (19 §6); empty for the user's own.
+    function nodeStartedByText(item) {
+        if (item.CreatedBy === 2) {
+            return 'Started by the AI Assistant';
+        }
+
+        return item.CreatedBy === 3 ? `Started by ${(item.Permission || {}).TokenName || 'an access token'}` : '';
+    }
+
+    // The stored input of a request as one line, every value of it: "countyIds 1201 · radius 50 · skipExisting".
+    function nodeInputText(inputJson) {
+        let input = null;
+        try {
+            input = JSON.parse(inputJson || '{}');
+        } catch (error) {
+            return inputJson || '';
+        }
+
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+            return inputJson || '';
+        }
+
+        return Object.keys(input).map(function (key) {
+            const value = input[key];
+            if (value === true) {
+                return key;
+            }
+
+            if (Array.isArray(value) && value.every(function (item) { return typeof item !== 'object'; })) {
+                return `${key} ${value.join(', ')}`;
+            }
+
+            return `${key} ${value && typeof value === 'object' ? JSON.stringify(value) : value}`;
+        }).join(' \u00b7 ');
+    }
+
+    /**
+     * The card of a request of an AI model that waits for the user's answer (19 §5): what it asks to run, on
+     * which machine, its own words, and the buttons Deny, Run once and Always allow. The job list and the
+     * bell show the same card. Everything on it is the server's data; the model's reason is its own words,
+     * shown as quoted text, cut at 300 characters and never read as markup.
+     *
+     * The stored request does not change, so the card reads its machines and script once, when first shown.
+     *
+     * @param {string} kind - 'job' or 'workflow'.
+     * @param {function(): void} [onAnswered] - Called after an answer, or when the request no longer waits.
+     * @returns {{element: HTMLElement, show: function(Object): void}} The card; show takes the job or the workflow.
+     */
+    function createNodeApprovalCard(kind, onAnswered) {
+        let request = null;
+        let loaded = null;
+        let script = null;
+        let busy = false;
+
+        const element = createNodeElement('div', 'digi-node-request');
+        const title = createNodeElement('p', 'digi-node-request-title');
+        const input = createNodeElement('p', 'digi-node-request-input');
+        const label = createNodeElement('label', 'digi-node-request-machine');
+        const caption = document.createElement('span');
+        caption.textContent = 'Machine';
+        const machineSelect = document.createElement('select');
+        label.append(caption, machineSelect);
+        const note = createNodeElement('p', 'digi-node-request-note');
+        const reason = createNodeElement('p', 'digi-node-request-reason');
+        const reasonCaption = document.createElement('span');
+        reasonCaption.textContent = 'In the model\u2019s own words: ';
+        const quote = document.createElement('q');
+        reason.append(reasonCaption, quote);
+        const message = createNodeElement('p', 'digi-node-reason');
+        message.setAttribute('role', 'status');
+        message.hidden = true;
+
+        function say(text, isSignIn) {
+            message.textContent = text;
+            message.hidden = !text;
+            if (isSignIn) {
+                const link = document.createElement('a');
+                link.href = `${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+                link.textContent = 'Sign in again';
+                message.append(' ', link);
+            }
+        }
+
+        const denyButton = createNodeButton('Deny', function () { return answer(false, false); }, 'gis-button-secondary');
+        const runButton = createNodeButton('Run once', function () { return answer(true, false); }, 'digi-node-request-run');
+        const alwaysButton = createNodeButton('Always allow', function () { return answer(true, true); }, 'gis-button-secondary');
+        const actions = createNodeElement('div', 'digi-node-request-actions');
+        actions.append(denyButton, runButton, alwaysButton);
+        element.append(title, input, label, note, reason, actions, message);
+
+        // "Always allow" says what the rule will cover: the narrowest one for the chosen target (19 §5).
+        function alwaysText() {
+            const isOneMachine = machineSelect.value !== '' || request.Target === 1;
+            const what = kind === 'workflow' ? 'these scripts' : 'this script';
+            alwaysButton.textContent = isOneMachine ? `Always allow ${what} on this machine` : `Always allow ${what} on my machines`;
+        }
+
+        machineSelect.addEventListener('change', alwaysText);
+
+        async function load() {
+            const [machines, packages, details] = await Promise.all([
+                fetchNodeJson(`${baseUrl()}/user/nodes`),
+                kind === 'job' ? fetchNodeJson(`${baseUrl()}/user/nodes/packages`) : null,
+                // The request itself: the job and workflow lists leave the input out.
+                fetchNodeJson(`${baseUrl()}/user/nodes/${kind}s/item?id=${encodeURIComponent(request.Id)}`)
+            ]);
+
+            let fits = [];
+            if (kind === 'job') {
+                const nodePackage = ((packages.data && packages.data.NodePackages) || []).find(function (item) { return item.Id === request.PackageId; });
+                const manifest = (nodePackage && nodePackage.Manifest) || {};
+                script = nodePackage ? { name: [manifest.Name, manifest.Version].filter(Boolean).join(' '), trust: manifest.Trust } : null;
+
+                // The marks are the server's verdicts (NodeFit).
+                const result = await fetchNodeJson(`${baseUrl()}/user/nodes/packages/fit?packageId=${encodeURIComponent(request.PackageId)}`);
+                fits = (result.ok && result.data && result.data.NodeMachineFits) || [];
+            }
+
+            const stored = details.data ? (kind === 'job' ? (details.data.NodeJob || {}).InputJson : details.data.ParametersJson) : null;
+            const values = nodeInputText(stored);
+            input.textContent = values.length > 500 ? `${values.slice(0, 500)}\u2026` : values;
+
+            const overviews = ((machines.data && machines.data.NodeOverviews) || []).filter(function (overview) { return overview.Role !== 2 || (overview.Node || {}).Id === request.NodeId; });
+            const options = [];
+            if (request.Target !== 1) {
+                const any = document.createElement('option');
+                any.value = '';
+                any.textContent = request.Target === 2 ? 'Any of my machines' : 'Any machine I can use';
+                options.push(any);
+            }
+
+            for (const overview of overviews) {
+                const machine = overview.Node || {};
+                const item = fits.find(function (value) { return value.NodeId === machine.Id; });
+                const fit = item && item.Fit ? nodeFitMarks[item.Fit.NodeFit] : null;
+                const option = document.createElement('option');
+                option.value = machine.Id;
+                option.textContent = fit ? `${nodeFullName(machine)} ${fit.mark} ${fit.meaning.toLowerCase()}` : nodeFullName(machine);
+                options.push(option);
+            }
+
+            machineSelect.replaceChildren(...options);
+            machineSelect.value = request.Target === 1 ? request.NodeId : '';
+
+            const scriptName = kind === 'workflow' ? [request.Name, request.Version].filter(Boolean).join(' ') : (script && script.name) || 'a script';
+            title.textContent = `${nodeAiModelName(request)} wants to run '${scriptName}'`;
+            // A rule covers signed DiGi scripts only (19 §2); a workflow of DiGi's definitions is made of them.
+            alwaysButton.hidden = kind === 'job' && !(script && script.trust === 1);
+            alwaysText();
+            runButton.hidden = !details.ok;
+            alwaysButton.hidden = alwaysButton.hidden || !details.ok;
+            if (!details.ok) {
+                say('The input of this request could not be read, so it can only be denied. Reload the page to try again.');
+            } else if (!machines.ok) {
+                say('The machines could not be read. Reload the page to choose another one.');
+            }
+        }
+
+        async function answer(isRun, isAlways) {
+            if (busy) {
+                return;
+            }
+
+            busy = true;
+            say('');
+            const body = { Id: request.Id };
+            if (isRun) {
+                body.Always = isAlways;
+                // Only a machine the user changed travels; the stored request stays as it is otherwise.
+                if (machineSelect.value && !(request.Target === 1 && machineSelect.value === request.NodeId)) {
+                    body.NodeId = machineSelect.value;
+                }
+            }
+
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/${kind}s/${isRun ? 'approve' : 'deny'}`, body);
+            busy = false;
+
+            if (result.ok) {
+                const data = result.data || {};
+                const text = kind === 'job' ? nodeJobStatusText(data, 'the machine') : nodeWorkflowStatusText(data);
+                actions.hidden = true;
+                machineSelect.disabled = true;
+                say(`${isRun ? 'You ran it' : 'You denied it'}: ${text}.`);
+            } else if (result.status === 401) {
+                say('Your session has ended.', true);
+                return;
+            } else if (result.status === 403) {
+                say(isAlways
+                    ? 'Sign in with your password again to allow it from now on, or check AI permissions under Integrations: the model may be paused or denied.'
+                    : 'The AI permissions deny this now, or AI models are paused. See AI permissions under Integrations.', isAlways);
+                return;
+            } else if (result.status === 409) {
+                actions.hidden = true;
+                say('This request no longer waits for an answer.');
+            } else {
+                say(result.status === 404 ? 'This request, its script or its machine no longer exists.'
+                    : result.status === 400 ? 'This cannot run on that machine, or cannot be allowed without asking.'
+                        : result.status === 429 ? 'Too many jobs or workflows are running. Answer again when one has finished.'
+                            : 'No answer from the server. Try again.');
+                return;
+            }
+
+            document.dispatchEvent(new CustomEvent('digi:events-read'));
+            if (onAnswered) {
+                onAnswered();
+            }
+        }
+
+        function show(value) {
+            request = value;
+            if (!loaded) {
+                title.textContent = `${nodeAiModelName(value)} asks to run something`;
+                note.textContent = (value.Permission || {}).SharedData ? 'It may write to the shared data.' : 'Results stay private to you.';
+                const words = (value.Permission || {}).Reason || '';
+                reason.hidden = !words;
+                quote.textContent = words.length > 300 ? `${words.slice(0, 300)}\u2026` : words;
+                loaded = load();
+            }
+        }
+
+        return { element: element, show: show };
+    }
+
+    // What an AI model may do (19 §2 and §3), by the server's NodePermissionAction, NodePermissionMode and NodePermission.
+    const nodeAiActionTexts = {
+        1: 'See machines, scripts, jobs and events',
+        2: 'Run a signed DiGi script on my own machines',
+        3: 'Run a signed DiGi script on a machine shared with me, or on any machine I can use',
+        4: 'Cancel a job this model created',
+        5: 'Cancel any other job of mine',
+        6: 'Let a job change shared data',
+        7: 'Run a script I or a model wrote'
+    };
+
+    const nodeAiRuleActionTexts = {
+        2: 'Run on my machines',
+        3: 'Run on shared machines',
+        4: 'Cancel its own job',
+        5: 'Cancel my other jobs',
+        6: 'Change shared data',
+        7: 'Run an unsigned script'
+    };
+
+    const nodeAiModeTexts = { 1: 'Read only', 2: 'Ask me', 3: 'Automatic on my machines', 4: 'Custom' };
+
+    const nodeAiAnswerTexts = { 1: 'Deny', 2: 'Ask', 3: 'Allow' };
+
+    // Shown word for word wherever a model is allowed to start something without asking (19 §6).
+    const nodeAiWarningText = 'The model can start calculations on your machines without asking. Text it reads, for example a web page, could trick it into starting one. It cannot change shared data, run unsigned scripts or manage your machines.';
+
+    // The limits of one AI model (19 §4): its field on the wire, its default and the account setting that bounds it.
+    const nodeAiLimits = [
+        { key: 'MaxActiveJobs', label: 'Active jobs', value: 5, setting: 'jobs.maxActive' },
+        { key: 'MaxJobsPerHour', label: 'New jobs per hour', value: 20, setting: 'jobs.maxPerHour' },
+        { key: 'MaxRunningWorkflows', label: 'Running workflows', value: 2, setting: 'workflows.maxRunning' }
+    ];
+
+    // The answers a mode gives by itself (19 §2, §3), which the table of "Custom" starts from.
+    function nodeAiModeAnswers(mode) {
+        const isReadOnly = mode === 1;
+        return {
+            1: 3,
+            2: isReadOnly ? 1 : (mode === 3 ? 3 : 2),
+            3: isReadOnly ? 1 : 2,
+            4: isReadOnly ? 1 : 3,
+            5: isReadOnly ? 1 : 2,
+            6: 1,
+            7: 1
+        };
+    }
+
+    /**
+     * Wires the card "AI permissions" of the Integrations tab (19 §6): the pause switch, the mode, limits and
+     * rules of the Assistant and of every node.run token, and how long a request waits for an answer. The
+     * server decides what each change means: a change that allows more is refused to a session older than
+     * an hour, and the card then asks for a new sign-in.
+     *
+     * Expected hooks inside sectionId: [data-role="status"], [data-role="body"], [data-role="pause"],
+     * [data-role="pause-counts"], [data-role="pause-cancel"] (a label holding the box), [data-role="pause-message"],
+     * [data-role="subjects"], [data-role="hours"] (a form) holding [data-role="hours-value"],
+     * [data-role="hours-reset"] and [data-role="hours-message"].
+     *
+     * @param {string} sectionId - The id of the card.
+     */
+    function setupAiPermissions(sectionId) {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+            return;
+        }
+
+        const part = function (role) { return section.querySelector(`[data-role="${role}"]`); };
+        const statusElement = part('status');
+        const bodyElement = part('body');
+        const pauseSwitch = part('pause');
+        const pauseCounts = part('pause-counts');
+        const pauseCancel = part('pause-cancel');
+        const pauseMessage = part('pause-message');
+        const subjectsElement = part('subjects');
+        const hoursForm = part('hours');
+        const hoursInput = part('hours-value');
+        const hoursReset = part('hours-reset');
+        const hoursMessage = part('hours-message');
+
+        let permissions = null;
+        let settings = [];
+        const machineNames = new Map();
+
+        function say(target, text, isError, isSignIn) {
+            target.textContent = text || '';
+            target.classList.toggle('text-danger', !!isError);
+            target.hidden = !text;
+            if (isSignIn) {
+                const link = document.createElement('a');
+                link.href = `${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+                link.textContent = 'Sign in again';
+                target.append(' ', link);
+            }
+        }
+
+        // The relay answers a refusal without its reason, so the words follow the status.
+        function sayRefusal(target, status) {
+            if (status === 403) {
+                say(target, 'This allows more, which needs a sign-in within the last hour.', true, true);
+                return;
+            }
+
+            say(target, status === 400 ? 'The server refused these values: a limit is above the one of your account, or a rule cannot be allowed.'
+                : status === 404 ? 'That token or machine is gone. Reload the page.'
+                    : status === 401 ? 'Sign in again to change this.'
+                        : 'This is not possible right now. Try again later.', true);
+        }
+
+        function settingOf(key) {
+            return settings.find(function (item) { return item.Key === key; }) || null;
+        }
+
+        function subjectName(subject) {
+            return subject.Subject === 1 ? 'AI Assistant' : subject.TokenName || 'Access token';
+        }
+
+        function showPause() {
+            pauseSwitch.checked = !!permissions.Paused;
+            const count = (permissions.QueuedCount || 0) + (permissions.RunningCount || 0);
+            pauseCounts.textContent = count > 0 ? `Jobs started by AI models: ${permissions.QueuedCount || 0} queued, ${permissions.RunningCount || 0} running.` : '';
+            pauseCounts.hidden = count === 0;
+            // While paused, the jobs that exist go on unless they were cancelled with the switch.
+            pauseCancel.hidden = count === 0 || !!permissions.Paused;
+        }
+
+        async function save(subject, value, isCancelJobs, messageElement) {
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/ai/permissions`, {
+                Subject: subject.Subject,
+                AccessTokenId: subject.AccessTokenId || null,
+                Settings: value,
+                CancelJobs: isCancelJobs
+            });
+
+            if (!result.ok || !result.data) {
+                sayRefusal(messageElement, result.status);
+                return false;
+            }
+
+            permissions = result.data;
+            render();
+            return true;
+        }
+
+        function ruleItem(subject, saved, rule, index, messageElement) {
+            const item = createNodeElement('li', 'gis-token-item');
+            const text = document.createElement('span');
+            const what = document.createElement('strong');
+            const script = rule.PackageName ? `${rule.PackageName}${rule.PackageTrust === 1 ? '' : ' (not signed by DiGi)'}` : 'any script';
+            const machine = rule.NodeId ? machineNames.get(rule.NodeId) || 'a removed machine' : 'any of the machines';
+            what.textContent = `${nodeAiAnswerTexts[rule.Permission] || 'Deny'}: ${nodeAiRuleActionTexts[rule.Action] || 'Unknown'} \u00b7 ${script} \u00b7 ${machine}`;
+            const origin = createNodeElement('span', 'gis-token-detail');
+            const date = new Date(rule.CreatedAt || '');
+            origin.textContent = `from a question by ${rule.CreatedByModel || subjectName(subject)}${Number.isNaN(date.getTime()) ? '' : `, ${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`}`;
+            text.append(what, origin);
+
+            const remove = createNodeButton('Delete', async function () {
+                const rules = (saved.Rules || []).filter(function (value, position) { return position !== index; });
+                await save(subject, Object.assign({}, saved, { Rules: rules }), false, messageElement);
+            }, 'settings-button-danger');
+            item.append(text, remove);
+            return item;
+        }
+
+        function subjectBlock(subject, position) {
+            // No saved settings means the mode "Ask me" (19 §3).
+            const saved = subject.Settings || { Mode: 2 };
+            const block = createNodeElement('div', 'digi-ai-subject');
+            const heading = createNodeElement('h3', 'settings-subtitle');
+            heading.textContent = subjectName(subject);
+            block.appendChild(heading);
+            if (subject.Subject === 1) {
+                const hint = createNodeElement('p', 'settings-field-hint');
+                hint.textContent = 'The Assistant cannot start calculations yet; this applies once it can.';
+                block.appendChild(hint);
+            }
+
+            const modeLabel = createNodeElement('label', 'settings-field-label');
+            modeLabel.textContent = 'Mode';
+            const modeSelect = document.createElement('select');
+            for (const value of [1, 2, 3, 4]) {
+                const option = document.createElement('option');
+                option.value = String(value);
+                option.textContent = nodeAiModeTexts[value];
+                modeSelect.appendChild(option);
+            }
+
+            modeSelect.value = String(saved.Mode);
+            modeLabel.appendChild(modeSelect);
+            const warning = createNodeElement('p', 'digi-ai-warning');
+            warning.textContent = nodeAiWarningText;
+
+            // The table of "Custom": every action with its three answers, the impossible ones disabled.
+            const answers = Object.assign(nodeAiModeAnswers(saved.Mode === 4 ? 2 : saved.Mode),
+                Object.fromEntries((saved.Choices || []).map(function (choice) { return [choice.Action, choice.Permission]; })));
+            const table = createNodeElement('div', 'digi-ai-actions');
+            for (const action of [1, 2, 3, 4, 5, 6, 7]) {
+                const group = createNodeElement('fieldset', 'digi-ai-action');
+                const legend = document.createElement('legend');
+                legend.textContent = nodeAiActionTexts[action];
+                group.appendChild(legend);
+                for (const answer of [1, 2, 3]) {
+                    const choice = document.createElement('label');
+                    const radio = document.createElement('input');
+                    radio.type = 'radio';
+                    radio.name = `ai-${position}-${action}`;
+                    radio.value = String(answer);
+                    radio.checked = answers[action] === answer;
+                    // Seeing is allowed or denied; changing shared data and unsigned scripts are never allowed without asking.
+                    radio.disabled = (action === 1 && answer === 2) || ((action === 6 || action === 7) && answer === 3);
+                    radio.addEventListener('change', function () {
+                        answers[action] = answer;
+                        showMode();
+                    });
+                    choice.append(radio, ` ${nodeAiAnswerTexts[answer]}`);
+                    group.appendChild(choice);
+                }
+
+                table.appendChild(group);
+            }
+
+            function showMode() {
+                const mode = Number(modeSelect.value);
+                table.hidden = mode !== 4;
+                warning.hidden = !(mode === 3 || (mode === 4 && [2, 3, 5].some(function (action) { return answers[action] === 3; })));
+                rulesNote.hidden = mode !== 1;
+            }
+
+            const limits = createNodeElement('div', 'settings-fields');
+            const limitInputs = nodeAiLimits.map(function (limit) {
+                const label = createNodeElement('label', 'settings-field-label');
+                const account = settingOf(limit.setting);
+                const maximum = account ? account.Value : null;
+                label.textContent = maximum ? `${limit.label} (1\u2013${maximum})` : limit.label;
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '1';
+                input.step = '1';
+                if (maximum) {
+                    input.max = String(maximum);
+                }
+
+                const value = (saved.Limits || {})[limit.key];
+                input.value = String(value || (maximum ? Math.min(limit.value, maximum) : limit.value));
+                label.appendChild(input);
+                limits.appendChild(label);
+                return { limit: limit, input: input, saved: value };
+            });
+
+            const rulesNote = createNodeElement('p', 'settings-field-hint');
+            rulesNote.textContent = 'Rules are not used in the mode "Read only".';
+            const message = createNodeElement('p', 'digi-node-reason');
+            message.setAttribute('role', 'status');
+            message.hidden = true;
+            const rules = createNodeElement('ul', 'settings-token-list');
+            (saved.Rules || []).forEach(function (rule, index) {
+                rules.appendChild(ruleItem(subject, saved, rule, index, message));
+            });
+
+            const cancelLabel = createNodeElement('label', 'digi-ai-check');
+            const cancelBox = document.createElement('input');
+            cancelBox.type = 'checkbox';
+            cancelLabel.append(cancelBox, ' Also cancel its queued and running jobs');
+
+            const saveButton = createNodeButton('Save', async function () {
+                say(message, '');
+                const mode = Number(modeSelect.value);
+                const value = {
+                    Mode: mode,
+                    Choices: mode === 4
+                        ? [1, 2, 3, 4, 5, 6, 7].map(function (action) { return { Action: action, Permission: answers[action] }; })
+                        : saved.Choices || null,
+                    Rules: saved.Rules || null,
+                    Limits: {}
+                };
+
+                for (const item of limitInputs) {
+                    const number = Number(item.input.value);
+                    if (!Number.isInteger(number) || number < 1 || (item.input.max && number > Number(item.input.max))) {
+                        say(message, `${item.limit.label}: choose 1 to ${item.input.max || 'the limit of your account'}.`, true);
+                        return;
+                    }
+
+                    // A default that was never saved stays unsaved, so it follows the server's default.
+                    value.Limits[item.limit.key] = item.saved === undefined || item.saved === null ? (number === item.limit.value ? null : number) : number;
+                }
+
+                if (await save(subject, value, cancelBox.checked, message)) {
+                    // The card was built again; the answer is told on the new block.
+                    const fresh = subjectsElement.children[position];
+                    if (fresh) {
+                        say(fresh.querySelector('[data-role="subject-message"]'), 'Saved.');
+                    }
+                }
+            });
+            message.setAttribute('data-role', 'subject-message');
+
+            modeSelect.addEventListener('change', function () {
+                if (Number(modeSelect.value) !== 4) {
+                    // "Custom" starts from the mode that was shown last.
+                    Object.assign(answers, nodeAiModeAnswers(Number(modeSelect.value)));
+                    for (const radio of table.querySelectorAll('input')) {
+                        radio.checked = String(answers[Number(radio.name.split('-')[2])]) === radio.value;
+                    }
+                }
+
+                showMode();
+            });
+
+            const actions = createNodeElement('div', 'settings-actions');
+            actions.appendChild(saveButton);
+            block.append(modeLabel, warning, table, limits, rulesNote, rules, cancelLabel, actions, message);
+            showMode();
+            return block;
+        }
+
+        function render() {
+            showPause();
+            subjectsElement.replaceChildren(...(permissions.Subjects || []).map(subjectBlock));
+        }
+
+        function showHours() {
+            const setting = settingOf('ai.approvalHours');
+            hoursForm.hidden = !setting;
+            if (setting) {
+                hoursInput.min = String(setting.Minimum);
+                hoursInput.max = String(setting.Maximum);
+                hoursInput.value = String(setting.Value);
+            }
+        }
+
+        async function load() {
+            const [result, settingResult, nodeResult] = await Promise.all([
+                fetchNodeJson(`${baseUrl()}/user/nodes/ai/permissions`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/settings`),
+                fetchNodeJson(`${baseUrl()}/user/nodes`)
+            ]);
+
+            if (!result.ok || !result.data) {
+                bodyElement.hidden = true;
+                say(statusElement, result.status === 404 ? 'AI permissions are not available on this site yet.' : 'The AI permissions could not be loaded. Try again later.', true);
+                return;
+            }
+
+            permissions = result.data;
+            settings = (settingResult.data && settingResult.data.NodeSettingResults) || [];
+            for (const overview of (nodeResult.data && nodeResult.data.NodeOverviews) || []) {
+                machineNames.set((overview.Node || {}).Id, nodeFullName(overview.Node || {}));
+            }
+
+            say(statusElement, '');
+            bodyElement.hidden = false;
+            render();
+            showHours();
+        }
+
+        pauseSwitch.addEventListener('change', async function () {
+            const isPaused = pauseSwitch.checked;
+            pauseSwitch.disabled = true;
+            say(pauseMessage, '');
+            const box = pauseCancel.querySelector('input');
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/ai/pause`, { Paused: isPaused, CancelJobs: isPaused && !pauseCancel.hidden && box.checked });
+            pauseSwitch.disabled = false;
+            if (!result.ok || !result.data) {
+                pauseSwitch.checked = !isPaused;
+                sayRefusal(pauseMessage, result.status);
+                return;
+            }
+
+            box.checked = false;
+            permissions = result.data;
+            render();
+            say(pauseMessage, isPaused ? 'All AI models are paused.' : 'AI models may ask and run again.');
+            document.dispatchEvent(new CustomEvent('digi:events-read'));
+        });
+
+        async function writeHours(value) {
+            say(hoursMessage, '');
+            const result = await postNodeJson(`${baseUrl()}/user/nodes/settings`, { Key: 'ai.approvalHours', Value: value });
+            if (!result.ok) {
+                say(hoursMessage, refusalText(result.status), true, result.status === 403);
+                return;
+            }
+
+            const read = await fetchNodeJson(`${baseUrl()}/user/nodes/settings`);
+            if (read.ok && read.data) {
+                settings = read.data.NodeSettingResults || [];
+                showHours();
+            }
+
+            say(hoursMessage, value === null ? 'Reset to the default.' : 'Saved.');
+        }
+
+        hoursForm.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const value = Number(hoursInput.value);
+            if (hoursInput.value === '' || !Number.isInteger(value) || value < Number(hoursInput.min) || value > Number(hoursInput.max)) {
+                say(hoursMessage, `Choose ${hoursInput.min} to ${hoursInput.max} hours.`, true);
+                return;
+            }
+
+            writeHours(value);
+        });
+
+        hoursReset.addEventListener('click', function () { writeHours(null); });
+
+        document.addEventListener('digi:tokens-changed', load);
+
+        load();
+    }
+
     // The line icons of the rows, from the same set as the header's.
     const nodeIconPaths = {
         chevron: ['m6 9 6 6 6-6'],
@@ -1652,7 +2331,9 @@ const digiUser = (function () {
         }
 
         const status = nodeJobStatusTexts[job.Status] || 'Unknown';
-        const reason = job.Status === 11 || job.Status === 13 ? nodeJobReasonTexts[job.Reason] : '';
+        // A request of an AI model that was never run says why it ended: denied, not answered, paused.
+        const isRefused = job.Status === 12 && (job.Reason === 17 || job.Reason === 18 || job.Reason === 19);
+        const reason = job.Status === 11 || job.Status === 13 || isRefused ? nodeJobReasonTexts[job.Reason] : '';
         return reason ? `${status} (${reason})` : status;
     }
 
@@ -1682,6 +2363,13 @@ const digiUser = (function () {
      */
     function nodeDisplayName(machine) {
         return (machine.DisplayName || '').trim() || (machine.MachineName || '').trim() || 'Machine';
+    }
+
+    // The display name, with the Windows name in brackets when the two differ.
+    function nodeFullName(machine) {
+        const displayName = (machine.DisplayName || '').trim();
+        const machineName = (machine.MachineName || '').trim();
+        return displayName && machineName && machineName !== displayName ? `${displayName} (${machineName})` : nodeDisplayName(machine);
     }
 
     /**
@@ -2005,12 +2693,7 @@ const digiUser = (function () {
                     sayDisputeRefusal('');
                 }
 
-                // The display name, with the Windows name in brackets when the two differ.
-                const displayName = (machine.DisplayName || '').trim();
-                const machineName = (machine.MachineName || '').trim();
-                name.textContent = displayName && machineName && machineName !== displayName
-                    ? `${displayName} (${machineName})`
-                    : nodeDisplayName(machine);
+                name.textContent = nodeFullName(machine);
 
                 version.textContent = machine.AppVersion || '\u2014';
                 dot.setAttribute('data-status', String(overview.Status));
@@ -3620,7 +4303,9 @@ const digiUser = (function () {
             const title = createNodeElement('span', 'digi-node-job-title');
             const name = createNodeElement('span', 'digi-node-name');
             const state = createNodeElement('span', 'digi-node-job-state');
-            title.append(name, state);
+            const badge = createNodeElement('span', 'digi-node-badge');
+            title.append(name, badge, state);
+            const approval = createNodeApprovalCard('job', function () { poll.refresh(); });
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
             toggle.appendChild(createNodeIcon('chevron'));
@@ -3669,7 +4354,7 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(cancelButton, rerunButton, toggle);
             head.append(title, actions);
-            row.append(head, line, details.element);
+            row.append(head, line, approval.element, details.element);
 
             function update(item) {
                 job = item.value;
@@ -3682,6 +4367,13 @@ const digiUser = (function () {
                 // A job waiting for its machine names it in the status already.
                 name.textContent = packageName;
                 state.textContent = [job.Status === 5 ? '' : machineName, nodeJobStatusText(job, machineName)].filter(Boolean).join(' \u00b7 ');
+                badge.textContent = nodeStartedByText(job);
+                badge.hidden = !badge.textContent;
+                // A request that waits shows its answer card in the row itself (19 §5).
+                approval.element.hidden = job.Status !== 6;
+                if (job.Status === 6) {
+                    approval.show(job);
+                }
                 if (!details.element.hidden) {
                     details.refresh(job);
                 }
@@ -3721,7 +4413,9 @@ const digiUser = (function () {
             const title = createNodeElement('span', 'digi-node-job-title');
             const name = createNodeElement('span', 'digi-node-name');
             const state = createNodeElement('span', 'digi-node-job-state');
-            title.append(name, state);
+            const badge = createNodeElement('span', 'digi-node-badge');
+            title.append(name, badge, state);
+            const approval = createNodeApprovalCard('workflow', function () { poll.refresh(); });
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
             toggle.appendChild(createNodeIcon('chevron'));
@@ -3807,7 +4501,7 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(cancelButton, rerunButton, toggle);
             head.append(title, actions);
-            row.append(head, line, refusal, panel.element);
+            row.append(head, line, approval.element, refusal, panel.element);
 
             function update(item) {
                 workflow = item.value;
@@ -3817,6 +4511,12 @@ const digiUser = (function () {
                 const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
                 name.textContent = [workflow.Name || 'Workflow', workflow.Version].filter(Boolean).join(' ');
                 state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow)].join(' \u00b7 ');
+                badge.textContent = nodeStartedByText(workflow);
+                badge.hidden = !badge.textContent;
+                approval.element.hidden = workflow.Status !== 6;
+                if (workflow.Status === 6) {
+                    approval.show(workflow);
+                }
 
                 const value = nodeWorkflowProgress(workflow, details);
                 progress.hidden = !value;
@@ -3835,7 +4535,8 @@ const digiUser = (function () {
                 message.hidden = !isWaiting;
                 line.hidden = progress.hidden && message.hidden;
 
-                cancelButton.hidden = !(workflow.Status === 3 || workflow.Status === 6);
+                // A waiting request is ended with Deny, on its card.
+                cancelButton.hidden = workflow.Status !== 3;
                 rerunButton.hidden = !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
                 rerunButton.textContent = workflow.FailedCount > 0 ? 'Run the missing ones again' : 'Run again';
 
@@ -4865,9 +5566,20 @@ const digiUser = (function () {
                 await poll.refresh();
             }, 'gis-button-secondary');
 
+            // The notice "a token asked to cancel" (NodeEventType 49) has its button here (19 §5).
+            const cancelAskedButton = createNodeButton('Cancel the job', async function () {
+                const isWorkflow = !!event.WorkflowId;
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/${isWorkflow ? 'workflows' : 'jobs'}/cancel`, { Id: isWorkflow ? event.WorkflowId : event.JobId });
+                say(result.ok ? 'It is being cancelled.' : 'It could not be cancelled. It may have ended already.', !result.ok);
+                if (result.ok) {
+                    document.dispatchEvent(new CustomEvent('digi:jobs-changed'));
+                    await poll.refresh();
+                }
+            }, 'gis-button-secondary');
+
             const body = createNodeElement('div', 'digi-node-event-body');
             body.append(text, head);
-            actions.append(openButton, machineButton, rerunButton, disownButton, readButton);
+            actions.append(openButton, machineButton, rerunButton, cancelAskedButton, disownButton, readButton);
             row.append(body, actions);
 
             function update(value) {
@@ -4877,6 +5589,8 @@ const digiUser = (function () {
                 who.textContent = nodeActorTexts[event.Actor] || 'Unknown';
                 text.textContent = event.Text || '';
                 openButton.hidden = !event.JobId;
+                cancelAskedButton.hidden = !(event.Type === 49 && (event.JobId || event.WorkflowId));
+                cancelAskedButton.textContent = event.WorkflowId ? 'Cancel the workflow' : 'Cancel the job';
                 // A Warning (NodeEventSeverity 3) about a machine that is marked disputed, or the clearing of such a
                 // mark (NodeEventType 45), leads to the machine's row.
                 machineButton.hidden = !(nodeListAnnounced && event.NodeId
@@ -5062,6 +5776,25 @@ const digiUser = (function () {
             return link;
         }
 
+        // A request of an AI model that still waits (NodeEventType 48) is answered in the list itself (19 §5).
+        function requestCard(event) {
+            const kind = event.WorkflowId ? 'workflow' : 'job';
+            const card = createNodeApprovalCard(kind);
+            card.element.hidden = true;
+
+            const route = kind === 'job' ? 'jobs' : 'workflows';
+            const id = kind === 'job' ? event.JobId : event.WorkflowId;
+            fetchNodeJson(`${baseUrl()}/user/nodes/${route}/item?id=${encodeURIComponent(id)}`).then(function (result) {
+                const value = result.data && (kind === 'job' ? result.data.NodeJob : result.data.NodeWorkflow);
+                if (value && value.Status === 6) {
+                    card.element.hidden = false;
+                    card.show(value);
+                }
+            });
+
+            return card.element;
+        }
+
         async function open(bell) {
             close(false);
             anchor = bell;
@@ -5088,6 +5821,9 @@ const digiUser = (function () {
                 .slice(0, 10);
             for (const event of events) {
                 listElement.appendChild(row(event));
+                if (event.Type === 48 && (event.JobId || event.WorkflowId)) {
+                    listElement.appendChild(requestCard(event));
+                }
             }
 
             if (unread > events.length) {
@@ -5449,6 +6185,7 @@ const digiUser = (function () {
         refresh: refresh,
         setupLoginForm: setupLoginForm,
         setupAccessTokens: setupAccessTokens,
+        setupAiPermissions: setupAiPermissions,
         setupSettingsForm: setupSettingsForm,
         setupPasswordForm: setupPasswordForm,
         createMeter: createMeter,

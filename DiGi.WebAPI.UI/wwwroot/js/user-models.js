@@ -170,6 +170,11 @@
         const privacy = part('privacy');
         const confirmBox = part('confirm');
         const addMessage = part('add-message');
+        const smallWarning = part('small-warning');
+        const deleteDialog = part('delete-dialog');
+        const deleteText = part('delete-text');
+        const deleteRules = part('delete-rules');
+        const deleteBox = part('delete-rules-too');
         const saveButton = part('save');
         const cancelButton = part('cancel');
 
@@ -298,13 +303,61 @@
             await load();
         };
 
+        // The AI permissions of the account (19 §4), or null where they cannot be read.
+        const readPermissions = async function () {
+            const result = await read(`${baseUrl()}/user/nodes/ai/permissions`);
+            if (!result.ok) {
+                return { permissions: null, isMissing: result.status === 404 };
+            }
+
+            const data = Array.isArray(result.data) ? result.data[0] : result.data;
+            return { permissions: data || null, isMissing: false };
+        };
+
+        // The rules "Always allow" made for requests of one of the user's own models (D117).
+        const rulesOf = function (permissions, id) {
+            return ((permissions || {}).Subjects || []).map(function (subject) {
+                const rules = ((subject.Settings || {}).Rules || []).filter(function (rule) { return rule.CreatedByModelId === id; });
+                return { subject: subject, rules: rules };
+            }).filter(function (item) { return item.rules.length > 0; });
+        };
+
+        // Asks before a model that rules began with is removed; answers null when it stays, else whether its rules go too.
+        const askWithRules = function (model, found) {
+            const count = found.reduce(function (sum, item) { return sum + item.rules.length; }, 0);
+            deleteText.textContent = `Remove the model "${model.Name || model.Model}"? Its stored key is deleted with it. ${count === 1 ? 'This rule began' : 'These rules began'} with a request of this model:`;
+            deleteRules.replaceChildren(...found.flatMap(function (item) {
+                return item.rules.map(function (rule) {
+                    return element('li', '', `Run ${rule.PackageName || 'any script'} without asking`);
+                });
+            }));
+            deleteBox.checked = true;
+            deleteDialog.returnValue = '';
+            deleteDialog.showModal();
+
+            return new Promise(function (resolve) {
+                deleteDialog.addEventListener('close', function () {
+                    resolve(deleteDialog.returnValue === 'delete' ? { isRules: deleteBox.checked } : null);
+                }, { once: true });
+            });
+        };
+
         const remove = async function (model) {
-            // TODO [OwnModelRules]: DiGi-Organization/DiGi.User.WebAPI.UI#11, once AI permission rules exist
-            // (DiGi-Organization/DiGi.Node#20), makes this ask with the rules that began with the model and offer "Delete
-            // these rules too" (chosen beforehand), and makes adding a model warn in the mode "Automatic on my machines".
-            // Remove this marker when both are here.
-            if (!window.confirm(`Remove the model "${model.Name || model.Model}"? Its stored key is deleted with it.`)) {
-                return;
+            const { permissions, isMissing } = await readPermissions();
+            const found = rulesOf(permissions, model.Id);
+            let isRules = false;
+            if (found.length > 0) {
+                const answer = await askWithRules(model, found);
+                if (!answer) {
+                    return;
+                }
+
+                isRules = answer.isRules;
+            } else {
+                const unread = permissions || isMissing ? '' : ' Your AI permission rules could not be read; check them under AI permissions.';
+                if (!window.confirm(`Remove the model "${model.Name || model.Model}"? Its stored key is deleted with it.${unread}`)) {
+                    return;
+                }
             }
 
             const result = await post(`${baseUrl()}/user/models/remove`, { id: model.Id });
@@ -318,7 +371,26 @@
                 running.abort();
             }
 
+            let isLeft = false;
+            for (const item of isRules ? found : []) {
+                const settings = item.subject.Settings;
+                const written = await post(`${baseUrl()}/user/nodes/ai/permissions`, {
+                    Subject: item.subject.Subject,
+                    AccessTokenId: item.subject.AccessTokenId || null,
+                    Settings: Object.assign({}, settings, { Rules: settings.Rules.filter(function (rule) { return rule.CreatedByModelId !== model.Id; }) }),
+                    CancelJobs: false
+                });
+                isLeft = isLeft || !written.ok;
+            }
+
             await load();
+            if (isLeft) {
+                show(statusElement, 'The model was removed, but its rules could not be deleted. Delete them under AI permissions.', true);
+            }
+
+            if (isRules) {
+                document.dispatchEvent(new CustomEvent('digi:tokens-changed'));
+            }
         };
 
         const runTest = async function (id) {
@@ -665,6 +737,13 @@
             show(addMessage, '', false);
             showService();
             addDialog.showModal();
+
+            // In the mode "Automatic on my machines" the page says so while a model is added (23 §6).
+            smallWarning.hidden = true;
+            readPermissions().then(function (result) {
+                const assistant = ((result.permissions || {}).Subjects || []).find(function (subject) { return subject.Subject === 1; });
+                smallWarning.hidden = !(assistant && assistant.Settings && assistant.Settings.Mode === 3);
+            });
         };
 
         const fetchModels = async function () {

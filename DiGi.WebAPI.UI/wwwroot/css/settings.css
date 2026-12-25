@@ -468,6 +468,20 @@
     font-weight: 600;
 }
 
+.digi-node-badge {
+    padding: 0.1rem 0.5rem;
+    margin-left: 0.4rem;
+    border-radius: 999px;
+    background: var(--primary-light, #e1f0fe);
+    color: var(--primary-color, #0078d4);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.digi-node-badge[hidden] {
+    display: none;
+}
+
 .digi-node-load {
     display: flex;
     align-items: center;
@@ -1562,4 +1576,61 @@
     .settings-card-head > div:first-child:not(.settings-card-actions) {
         flex-basis: 100%;
     }
+}
+
+/* --- The AI permissions card (19 §6), its blocks built by user.js's setupAiPermissions --- */
+.digi-ai-check {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.25rem 0;
+}
+
+.digi-ai-check[hidden] {
+    display: none;
+}
+
+.digi-ai-pause {
+    font-weight: 600;
+}
+
+/* A subject's heading is a .settings-subtitle, which draws its own line. */
+.digi-ai-hours {
+    margin-top: 1rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-ai-warning {
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid #b26a00;
+    background: var(--bg-table-zebra, #f0f0f0);
+    font-size: 0.9rem;
+}
+
+.digi-ai-warning[hidden],
+.digi-ai-actions[hidden] {
+    display: none;
+}
+
+.digi-ai-action {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0 0 0.5rem;
+    padding: 0;
+    border: 0;
+}
+
+.digi-ai-action legend {
+    float: none;
+    width: 100%;
+    margin: 0;
+    font-size: 0.9rem;
+}
+
+.digi-ai-action label {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
 }

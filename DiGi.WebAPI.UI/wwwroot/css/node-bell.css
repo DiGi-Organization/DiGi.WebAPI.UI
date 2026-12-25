@@ -137,3 +137,67 @@ body.gis-layout-collapsed .digi-node-bell-corner[data-pinned="true"]:not([hidden
         height: 34px;
     }
 }
+
+/* The card of a request of an AI model that waits (19 §5). It is here, not in settings.css, because the bell shows it on every page. */
+.digi-node-request {
+    margin-top: 0.5rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--primary-color, #0078d4);
+    border-radius: 8px;
+    font-size: 0.9rem;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-request[hidden],
+.digi-node-request [hidden] {
+    display: none;
+}
+
+.digi-node-request p {
+    margin: 0 0 0.35rem;
+}
+
+.digi-node-request-title {
+    font-weight: 600;
+}
+
+.digi-node-request-note,
+.digi-node-request-reason span {
+    color: var(--text-muted, #666);
+    font-size: 0.85rem;
+}
+
+.digi-node-request-machine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    margin-bottom: 0.35rem;
+}
+
+.digi-node-request-machine select {
+    flex: 1;
+    min-width: 10rem;
+    max-width: 100%;
+    padding: 0.35rem 0.5rem;
+    font: inherit;
+    color: var(--text-dark, #333);
+    background: var(--bg-card, #fff);
+    border: 1px solid var(--border-color-card, #ccc);
+    border-radius: 6px;
+}
+
+.digi-node-request-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.digi-node-request-actions .gis-button {
+    flex: 1 1 auto;
+}
+
+.digi-node-bell-panel .digi-node-request {
+    margin: 0 0.75rem 0.5rem;
+}
