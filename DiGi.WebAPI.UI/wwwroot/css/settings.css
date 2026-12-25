@@ -1129,6 +1129,52 @@
     overflow-wrap: anywhere;
 }
 
+.digi-node-workflow-steps {
+    margin: 0.25rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.digi-node-workflow-step-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.6rem;
+}
+
+.digi-node-workflow-report {
+    margin: 0.2rem 0;
+    font-size: 0.85rem;
+}
+
+/* A large step can name hundreds of failed parts, so its list scrolls. */
+.digi-node-workflow-failures {
+    max-height: 14rem;
+    overflow-y: auto;
+    margin: 0.2rem 0;
+    padding-left: 1.25rem;
+    font-size: 0.85rem;
+}
+
+.digi-node-workflow-output {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    padding: 0.35rem 0;
+}
+
+.digi-node-workflow-output-text {
+    display: flex;
+    flex: 1 1 14rem;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.digi-node-workflow-output a.gis-button {
+    text-decoration: none;
+}
+
 .digi-node-job-result .json-tree {
     margin-top: 0.25rem;
 }
@@ -1495,6 +1541,16 @@
     .digi-node-event-body,
     .digi-model-body {
         flex-basis: 100%;
+    }
+
+    /* A long button ("Run the missing ones again") wraps under the name instead of squeezing it. */
+    .digi-node-job-head {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+
+    .digi-node-job-title {
+        flex-basis: 8rem;
     }
 
     .digi-node-event-actions,

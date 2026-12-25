@@ -1095,7 +1095,14 @@ const digiUser = (function () {
         27: 'stopped by the operator',
         28: 'the battery ran low',
         29: 'it waited too long for a machine',
-        30: 'it needed more than its memory limit'
+        30: 'it needed more than its memory limit',
+        31: 'it would make too many parts',
+        32: 'it passed its deadline',
+        33: 'a step failed',
+        34: 'there was nothing to calculate',
+        35: 'a file it needs is gone',
+        36: 'the parameters were refused',
+        37: 'the server\u2019s check disagreed with the results'
     };
 
     // The marks of a fit verdict (the server's NodeFit): fits, below recommended, below a minimum.
@@ -1381,7 +1388,7 @@ const digiUser = (function () {
                 const id = idOf(item);
                 let row = rows.get(id);
                 if (!row) {
-                    row = createRow();
+                    row = createRow(item);
                     rows.set(id, row);
                 }
 
@@ -3067,12 +3074,328 @@ const digiUser = (function () {
         return { element: element, refresh: refresh };
     }
 
+    // The names of the server's NodeWorkflowStatus and NodeWorkflowStepStatus numbers (18 §5.5).
+    const nodeWorkflowStatusTexts = { 3: 'Running', 6: 'Awaiting approval', 10: 'Succeeded', 11: 'Failed', 12: 'Canceled' };
+    const nodeWorkflowStepStatusTexts = { 1: 'Waiting', 3: 'Running', 10: 'Done', 11: 'Failed', 12: 'Canceled' };
+
+    // "Steps: gis.tiles \u2192 solar.radiation." of a workflow's definition.
+    function nodeWorkflowStepsText(definition) {
+        const names = (definition.Steps || []).map(function (step) { return step.PackageName || step.Id; }).filter(Boolean);
+        return names.length > 0 ? `Steps: ${names.join(' \u2192 ')}.` : '';
+    }
+
+    // The sentence a refused start of a workflow shows, by the status the relay answered.
+    function nodeWorkflowRefusalText(status) {
+        return status === 400 ? 'The server refused the input. Check the values.'
+            : status === 403 ? 'You may not run this workflow.'
+                : status === 404 ? 'This workflow or machine is no longer available. Reload the page.'
+                    : status === 409 ? 'This version of the workflow cannot be started. Reload the page to get the current one.'
+                        : status === 413 ? 'The input is too large. Choose fewer values.'
+                            : status === 429 ? 'Too many workflows are running. Try again when one has finished.'
+                                : 'No answer from the server. Press again: the same workflow is not started twice.';
+    }
+
     /**
-     * Wires the Jobs section of the Nodes tab: the job list (the newest 20, "Show more" up to 200)
-     * with its progress, its Cancel and Run again buttons and the expandable details of each job -
-     * /settings/nodes?job=<id> opens that one even when it is not among the newest - and the run form - its fields generated from the chosen script's parameter
-     * schema, and its machine picker with the fit marks of that script (fits, below recommended with
-     * the reason, or below a minimum, greyed out), straight from the server's fit route.
+     * The status of a workflow as the list writes it: "Running", "Failed (a step failed) \u00b7 3 failed".
+     *
+     * @param {Object} workflow - A NodeWorkflowResult.
+     * @returns {string} The sentence.
+     */
+    function nodeWorkflowStatusText(workflow) {
+        let text = nodeWorkflowStatusTexts[workflow.Status] || 'Unknown';
+        const reason = workflow.Status === 11 || workflow.Status === 12 ? nodeJobReasonTexts[workflow.Reason] : '';
+        if (reason) {
+            text += ` (${reason})`;
+        }
+
+        return workflow.FailedCount > 0 ? `${text} \u00b7 ${workflow.FailedCount.toLocaleString()} failed` : text;
+    }
+
+    /**
+     * How far a running workflow is: its ended steps and, of the ones running, the share of their
+     * parts that ended. A step that is not split yet counts as not started.
+     *
+     * @param {Object} workflow - A NodeWorkflowResult.
+     * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read.
+     * @returns {{percent: number, text: string}|null} The bar and its words, or null for an ended workflow.
+     */
+    function nodeWorkflowProgress(workflow, details) {
+        if (workflow.Status >= 10 || !workflow.StepCount) {
+            return null;
+        }
+
+        let steps = workflow.EndedStepCount;
+        let ended = 0;
+        let total = 0;
+        for (const step of (details || {}).Steps || []) {
+            if (step.Status < 10 && step.TotalCount > 0) {
+                const count = step.SucceededCount + step.FailedCount;
+                steps += Math.min(1, count / step.TotalCount);
+                ended += count;
+                total += step.TotalCount;
+            }
+        }
+
+        const number = Math.min(workflow.EndedStepCount + 1, workflow.StepCount);
+        return {
+            percent: Math.min(100, Math.round((steps / workflow.StepCount) * 100)),
+            text: `step ${number} of ${workflow.StepCount}${total > 0 ? ` \u00b7 ${ended.toLocaleString()} of ${total.toLocaleString()}` : ''}`
+        };
+    }
+
+    /**
+     * What a step that the server ran did with what the machines sent, as sentences.
+     *
+     * @param {Object} report - A NodeServerStepReport.
+     * @returns {string[]} The sentences.
+     */
+    function nodeServerStepReportTexts(report) {
+        const lines = [];
+        const reason = report.KeptPrivateReason;
+        if (report.StoredCount > 0 || !reason) {
+            lines.push(`Results stored in the shared data: ${(report.StoredCount || 0).toLocaleString()}.`);
+        }
+
+        if (report.RefusedCount > 0) {
+            lines.push(`Results that failed the server\u2019s checks and were not stored: ${report.RefusedCount.toLocaleString()}.`);
+        }
+
+        if (reason === 'SharedDataWriter') {
+            lines.push(`${report.StoredCount > 0 ? 'The rest was' : 'The results were'} kept private: your account may not write shared data. They stay yours.`);
+        } else if (reason === 'SolverVersion') {
+            lines.push('Nothing was stored in the shared data: the results were made with another solver version than the server\u2019s. They stay yours.');
+        } else if (reason) {
+            lines.push('Some results were kept private.');
+        }
+
+        return lines;
+    }
+
+    /**
+     * Builds the details of one workflow: when it ran, its steps with their counts, failures and what
+     * the server stored, and its result files with Download and Keep. Everything from the server is
+     * written as text.
+     *
+     * @returns {{element: HTMLElement, refresh: function(Object, Object=): Promise<void>}} The panel; refresh takes the details the list already read, or reads them when the workflow changed.
+     */
+    function createNodeWorkflowDetails() {
+        const element = createNodeElement('div', 'digi-node-job-details');
+        element.hidden = true;
+
+        const note = createNodeElement('p', 'settings-field-hint');
+        note.setAttribute('role', 'status');
+        note.textContent = 'Loading\u2026';
+        const facts = createNodeElement('div', 'digi-node-job-facts');
+        const stepsElement = createNodeElement('ol', 'digi-node-workflow-steps');
+        const outputsElement = createNodeElement('div', 'digi-node-workflow-outputs');
+
+        function block(title, content) {
+            const wrapper = createNodeElement('div', 'digi-node-job-block');
+            const heading = createNodeElement('div', 'digi-node-detail-label');
+            heading.textContent = title;
+            wrapper.append(heading, content);
+            wrapper.hidden = true;
+            return wrapper;
+        }
+
+        const stepsBlock = block('Steps', stepsElement);
+        const outputsBlock = block('Result files', outputsElement);
+        element.append(note, facts, stepsBlock, outputsBlock);
+
+        let loading = false;
+        let loaded = '';
+        let shown = '';
+        let showAll = false;
+
+        function showFacts(workflow, details) {
+            facts.textContent = '';
+
+            function fact(label, value) {
+                if (!value) {
+                    return;
+                }
+
+                const line = createNodeElement('div', 'digi-node-detail');
+                const labelElement = createNodeElement('span', 'digi-node-detail-label');
+                labelElement.textContent = label;
+                const valueElement = createNodeElement('span', 'digi-node-detail-value');
+                valueElement.textContent = value;
+                line.append(labelElement, valueElement);
+                facts.appendChild(line);
+            }
+
+            fact('Created', formatDateTime(workflow.CreatedAt));
+            fact('Finished', workflow.FinishedAt ? formatDateTime(workflow.FinishedAt) : '');
+            fact('Ran for', workflow.FinishedAt ? formatDuration(Date.parse(workflow.FinishedAt) - Date.parse(workflow.CreatedAt || '')) : '');
+            fact('Parameters', details.ParametersJson);
+        }
+
+        function createStep(step) {
+            const item = document.createElement('li');
+            const head = createNodeElement('div', 'digi-node-workflow-step-head');
+            const name = createNodeElement('span', 'digi-node-name');
+            name.textContent = step.PackageName || step.StepId || 'Step';
+            const state = createNodeElement('span', 'digi-node-job-state');
+            const counts = [
+                nodeWorkflowStepStatusTexts[step.Status] || 'Unknown',
+                step.TotalCount > 0 ? `${step.SucceededCount.toLocaleString()} of ${step.TotalCount.toLocaleString()} done` : '',
+                step.RunningCount > 0 ? `${step.RunningCount.toLocaleString()} running` : '',
+                step.WaitingCount > 0 ? `${step.WaitingCount.toLocaleString()} waiting` : '',
+                step.FailedCount > 0 ? `${step.FailedCount.toLocaleString()} failed` : '',
+                step.ReusedCount > 0 ? `${step.ReusedCount.toLocaleString()} reused from ${formatDateTime(step.ReusedFrom)}` : ''
+            ];
+            state.textContent = counts.filter(Boolean).join(' \u00b7 ');
+            head.append(name, state);
+            item.appendChild(head);
+
+            if (step.Report) {
+                for (const text of nodeServerStepReportTexts(step.Report)) {
+                    const paragraph = createNodeElement('p', 'digi-node-workflow-report');
+                    paragraph.textContent = text;
+                    item.appendChild(paragraph);
+                }
+            }
+
+            const failures = step.Failures || [];
+            if (failures.length > 0) {
+                const list = createNodeElement('ul', 'digi-node-workflow-failures');
+                for (const failure of failures) {
+                    const line = document.createElement('li');
+                    const which = Number.isFinite(failure.ElementIndex) ? `Part ${failure.ElementIndex + 1}` : 'The step';
+                    const reason = nodeJobReasonTexts[failure.Reason] || 'it failed';
+                    line.textContent = `${which}${failure.ElementCount > 1 ? ` (${failure.ElementCount} items)` : ''}: ${reason}${failure.Message ? ` \u2014 ${failure.Message}` : ''}`;
+                    list.appendChild(line);
+                }
+
+                item.appendChild(list);
+            }
+
+            return item;
+        }
+
+        function createOutput(output) {
+            const row = createNodeElement('div', 'digi-node-workflow-output');
+            const text = createNodeElement('div', 'digi-node-workflow-output-text');
+            const name = createNodeElement('span', 'digi-node-workflow-output-name');
+            name.textContent = output.FileName || `${output.Name || 'result'} ${(output.Sha256 || '').slice(0, 12)}`;
+            const state = createNodeElement('span', 'digi-node-job-state');
+            text.append(name, state);
+            row.appendChild(text);
+
+            // An artifact the account no longer holds has nothing to download.
+            if (typeof output.Pinned !== 'boolean') {
+                state.textContent = 'No longer stored';
+                return row;
+            }
+
+            let pinned = output.Pinned;
+            const actions = createNodeElement('span', 'digi-node-row-actions');
+            const download = createNodeElement('a', 'gis-button gis-button-secondary');
+            download.href = `${baseUrl()}/user/nodes/artifacts?sha256=${encodeURIComponent(output.Sha256)}`;
+            download.setAttribute('download', '');
+            download.textContent = 'Download';
+
+            const pinButton = createNodeButton('Keep', async function () {
+                // The wire names of UserNodeArtifactPinParameter.
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/artifacts/pin`, { Sha256: output.Sha256, Pinned: !pinned });
+                if (result.ok) {
+                    pinned = !pinned;
+                    output.Pinned = pinned;
+                    showPinned();
+                } else if (result.status !== 401) {
+                    state.textContent = 'That could not be changed. Try again later.';
+                }
+            }, 'gis-button-secondary');
+
+            function showPinned() {
+                pinButton.textContent = pinned ? 'Release' : 'Keep';
+                pinButton.title = pinned ? 'Let it be deleted after the usual time' : 'Keep it until you release it';
+                const expiresAt = Date.parse(output.ExpiresAt || '');
+                state.textContent = pinned ? 'Kept' : (Number.isNaN(expiresAt) ? '' : `Deleted after ${formatDateTime(output.ExpiresAt)}`);
+            }
+
+            showPinned();
+            actions.append(download, pinButton);
+            row.appendChild(actions);
+            return row;
+        }
+
+        function showOutputs(outputs) {
+            outputsElement.textContent = '';
+            outputsBlock.hidden = outputs.length === 0;
+            const count = showAll ? outputs.length : Math.min(outputs.length, 20);
+            for (let index = 0; index < count; index += 1) {
+                outputsElement.appendChild(createOutput(outputs[index]));
+            }
+
+            if (count < outputs.length) {
+                const more = createNodeButton(`Show all ${outputs.length.toLocaleString()} files`, async function () {
+                    showAll = true;
+                    showOutputs(outputs);
+                }, 'gis-button-secondary');
+                outputsElement.appendChild(more);
+            }
+        }
+
+        function show(workflow, details) {
+            note.hidden = true;
+
+            // Rebuilt only on a change, so a button keeps the focus between rounds.
+            const signature = JSON.stringify(details);
+            if (signature === shown) {
+                return;
+            }
+
+            shown = signature;
+            showFacts(workflow, details);
+            stepsElement.textContent = '';
+            for (const step of details.Steps || []) {
+                stepsElement.appendChild(createStep(step));
+            }
+
+            stepsBlock.hidden = stepsElement.childNodes.length === 0;
+            showOutputs(details.Outputs || []);
+        }
+
+        async function refresh(workflow, details) {
+            const signature = `${workflow.Status}|${workflow.EndedStepCount}|${workflow.FailedCount}|${workflow.FinishedAt}`;
+            if (details) {
+                loaded = signature;
+                show(workflow, details);
+                return;
+            }
+
+            if (loading || signature === loaded) {
+                return;
+            }
+
+            loading = true;
+            try {
+                const result = await fetchNodeJson(`${baseUrl()}/user/nodes/workflows/item?id=${encodeURIComponent(workflow.Id)}`);
+                if (!result.ok || !result.data) {
+                    note.textContent = result.status === 404 ? 'This workflow no longer exists.' : 'The details could not be read. They are asked for again.';
+                    note.hidden = false;
+                    return;
+                }
+
+                loaded = signature;
+                show(workflow, result.data);
+            } finally {
+                loading = false;
+            }
+        }
+
+        return { element: element, refresh: refresh };
+    }
+
+    /**
+     * Wires the Jobs section of the Nodes tab: one list of jobs and workflows, newest first (20, "Show
+     * more" up to 200), each with its progress, its Cancel and Run again buttons and expandable
+     * details; a workflow stands as one row for all its jobs. /settings/nodes?job=<id> opens that job
+     * even when it is not among the newest. And the run form, which offers the workflows and the
+     * scripts: its fields generated from the chosen one's parameter schema, and its machine picker with
+     * the fit marks of a script (fits, below recommended with the reason, or below a minimum, greyed
+     * out), straight from the server's fit route.
      *
      * Expected hooks inside sectionId: [data-role="list"] (its data-json-tree names the host's
      * json-tree.js), [data-role="empty"], [data-role="status"], [data-role="more"] (button),
@@ -3111,6 +3434,8 @@ const digiUser = (function () {
         // Names by id; null marks an id the server no longer lists, so it is not asked for again.
         const machineNames = {};
         const packageInfos = {};
+        // The details of the running workflows, read each round for their progress.
+        const workflowDetails = new Map();
 
         const moreButton = section.querySelector('[data-role="more"]');
         const missingElement = section.querySelector('[data-role="job-missing"]');
@@ -3149,7 +3474,7 @@ const digiUser = (function () {
             return linkedJob;
         }
 
-        const rows = listElement ? createNodeRows(listElement, createJobRow) : null;
+        const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
 
         // A list of names is read when a job names an id that is not known yet, and only then.
@@ -3178,25 +3503,57 @@ const digiUser = (function () {
 
         async function load() {
             // A list of scripts that could not be read is asked for again with the next round.
-            if (scriptSelect && packages === null) {
-                loadPackages();
+            if (scriptSelect && choices === null) {
+                loadChoices();
             }
 
+            // A job of a workflow stands in the workflow's row, so only the other jobs are asked for.
             const take = takeCount;
-            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/jobs?take=${take}`);
-            if (!result.ok) {
+            const [result, workflowResult] = await Promise.all([
+                fetchNodeJson(`${baseUrl()}/user/nodes/jobs?take=${take}&standalone=true`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/workflows?take=${take}`)
+            ]);
+
+            // A service without workflows answers 404: the jobs are shown all the same.
+            if (!result.ok || (!workflowResult.ok && workflowResult.status !== 404)) {
                 return null;
             }
 
             const jobs = ((result.data && result.data.NodeJobs) || []).slice();
+            const workflows = (workflowResult.data && workflowResult.data.NodeWorkflows) || [];
+
+            await Promise.all(workflows.map(async function (workflow) {
+                if (workflow.Status >= 10) {
+                    // Its open panel reads it once more, for the files.
+                    workflowDetails.delete(workflow.Id);
+                    return;
+                }
+
+                const answer = await fetchNodeJson(`${baseUrl()}/user/nodes/workflows/item?id=${encodeURIComponent(workflow.Id)}`);
+                if (answer.ok && answer.data) {
+                    workflowDetails.set(workflow.Id, answer.data);
+                }
+            }));
+
+            const jobItem = function (job) {
+                return { key: `job:${job.Id || ''}`, createdAt: job.CreatedAt, value: job };
+            };
+
+            const all = jobs.map(jobItem).concat(workflows.map(function (workflow) {
+                return { key: `workflow:${workflow.Id}`, isWorkflow: true, createdAt: workflow.CreatedAt, value: workflow, details: workflowDetails.get(workflow.Id) };
+            }));
+            all.sort(function (first, second) { return Date.parse(second.createdAt || '') - Date.parse(first.createdAt || ''); });
+
+            // The newest of both together; the linked job stays however old it is.
+            const items = all.filter(function (item, index) { return index < take || (!item.isWorkflow && isLinked(item.value)); });
             if (moreButton) {
-                moreButton.hidden = !(jobs.length >= take && take < 200);
+                moreButton.hidden = !((jobs.length >= take || workflows.length >= take || all.length > take) && take < 200);
             }
 
             if (linkedJobId && !linkedMissing && !jobs.some(isLinked)) {
                 const linked = await readLinkedJob();
                 if (linked) {
-                    jobs.unshift(linked);
+                    items.unshift(jobItem(linked));
                 }
             }
 
@@ -3209,7 +3566,7 @@ const digiUser = (function () {
                 await Promise.race([firstAnnouncement, new Promise(function (resolve) { window.setTimeout(resolve, 2000); })]);
             }
 
-            await readNames(machineNames, jobs.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }),
+            await readNames(machineNames, jobs.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(workflows.map(function (workflow) { return workflow.NodeId; })),
                 '/user/nodes', 'NodeOverviews', function (overview) {
                     const machine = overview.Node || {};
                     return { id: machine.Id, name: machine.DisplayName || machine.MachineName || 'Machine' };
@@ -3222,19 +3579,19 @@ const digiUser = (function () {
                 });
 
             if (rows) {
-                rows.show(jobs, function (job) { return job.Id || ''; });
+                rows.show(items, function (item) { return item.key; });
 
-                const linkedRow = linkedShown ? null : jobs.find(isLinked);
-                if (linkedRow) {
+                const linkedItem = linkedShown ? null : items.find(function (item) { return !item.isWorkflow && isLinked(item.value); });
+                if (linkedItem) {
                     linkedShown = true;
-                    const row = rows.get(linkedRow.Id);
+                    const row = rows.get(linkedItem.key);
                     row.open();
                     row.element.scrollIntoView({ block: 'center' });
                 }
             }
 
             if (emptyElement) {
-                emptyElement.hidden = jobs.length > 0;
+                emptyElement.hidden = items.length > 0;
             }
 
             // 10 §2.3: 3 s while a job starts, runs or stops (also a fresh Queued), 10 s while jobs
@@ -3242,10 +3599,15 @@ const digiUser = (function () {
             const active = jobs.some(function (job) {
                 return job.Status === 2 || job.Status === 3 || job.Status === 4
                     || (job.Status === 1 && Date.now() - Date.parse(job.CreatedAt || '') < 60 * 1000);
+            }) || workflows.some(function (workflow) {
+                // A workflow that only waits for a machine is read as seldom as a waiting job.
+                const steps = (workflowDetails.get(workflow.Id) || {}).Steps || [];
+                return workflow.Status === 3 && (Date.now() - Date.parse(workflow.CreatedAt || '') < 60 * 1000
+                    || steps.some(function (step) { return step.RunningCount > 0; }));
             });
             const waiting = jobs.some(function (job) {
                 return job.Status === 1 || job.Status === 5 || job.Status === 6;
-            });
+            }) || workflows.some(function (workflow) { return workflow.Status === 3 || workflow.Status === 6; });
 
             return active ? 3 * 1000 : (waiting ? 10 * 1000 : 30 * 1000);
         }
@@ -3309,8 +3671,8 @@ const digiUser = (function () {
             head.append(title, actions);
             row.append(head, line, details.element);
 
-            function update(value) {
-                job = value;
+            function update(item) {
+                job = item.value;
                 row.setAttribute('data-job-id', job.Id || '');
 
                 const machineId = job.ClaimedNodeId || job.NodeId;
@@ -3348,6 +3710,143 @@ const digiUser = (function () {
             return { element: row, update: update, open: function () { setOpen(true); } };
         }
 
+        function createWorkflowRow() {
+            let workflow = {};
+            let details = null;
+            // The repeat of a start that has no definite answer yet keeps its requestId.
+            let pendingRun = null;
+
+            const row = createNodeElement('div', 'digi-node-job');
+            const head = createNodeElement('div', 'digi-node-job-head');
+            const title = createNodeElement('span', 'digi-node-job-title');
+            const name = createNodeElement('span', 'digi-node-name');
+            const state = createNodeElement('span', 'digi-node-job-state');
+            title.append(name, state);
+            const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
+            toggle.type = 'button';
+            toggle.appendChild(createNodeIcon('chevron'));
+            toggle.setAttribute('aria-label', 'Details of the workflow');
+            toggle.title = 'Details';
+            toggle.setAttribute('aria-expanded', 'false');
+
+            const panel = createNodeWorkflowDetails();
+
+            function setOpen(open) {
+                panel.element.hidden = !open;
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                if (open) {
+                    panel.refresh(workflow, details);
+                }
+            }
+
+            toggle.addEventListener('click', function () { setOpen(panel.element.hidden); });
+
+            const progress = createNodeElement('div', 'digi-node-job-progress');
+            const bar = createNodeElement('div', 'digi-load-bar');
+            bar.setAttribute('role', 'meter');
+            bar.setAttribute('aria-valuemin', '0');
+            bar.setAttribute('aria-valuemax', '100');
+            const fill = createNodeElement('div', 'digi-load-fill');
+            fill.setAttribute('data-level', 'low');
+            bar.appendChild(fill);
+            const numbers = createNodeElement('span', 'digi-node-load-number');
+            progress.append(bar, numbers);
+
+            const message = createNodeElement('div', 'digi-node-job-message');
+            const line = createNodeElement('div', 'digi-node-job-line');
+            line.append(progress, message);
+
+            const refusal = createNodeElement('p', 'digi-node-reason');
+            refusal.setAttribute('role', 'status');
+            refusal.hidden = true;
+
+            function say(text) {
+                refusal.textContent = text;
+                refusal.hidden = !text;
+            }
+
+            const cancelButton = createNodeButton('Cancel', async function () {
+                // The wire name of UserNodeWorkflowCancelParameter.
+                await postNodeJson(`${baseUrl()}/user/nodes/workflows/cancel`, { Id: workflow.Id });
+                await poll.refresh();
+            }, 'gis-button-secondary');
+
+            // The same workflow with the same parameters: the server reuses what it already has, so
+            // only what is missing is calculated (D101).
+            const rerunButton = createNodeButton('Run again', async function () {
+                say('');
+                const read = await fetchNodeJson(`${baseUrl()}/user/nodes/workflows/item?id=${encodeURIComponent(workflow.Id)}`);
+                if (!read.ok || !read.data) {
+                    say('The workflow could not be read. Try again later.');
+                    return;
+                }
+
+                const body = { Name: workflow.Name, Version: workflow.Version, ParametersJson: read.data.ParametersJson, Target: workflow.Target };
+                if (workflow.Target === 1) {
+                    body.NodeId = workflow.NodeId;
+                }
+
+                const run = JSON.stringify(body);
+                if (!pendingRun || pendingRun.run !== run) {
+                    pendingRun = { run: run, requestId: newNodeRequestId() };
+                }
+
+                body.RequestId = pendingRun.requestId;
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/workflows`, body);
+                if (result.ok || (result.status >= 400 && result.status < 500)) {
+                    pendingRun = null;
+                }
+
+                if (result.ok) {
+                    await poll.refresh();
+                } else if (result.status !== 401) {
+                    say(nodeWorkflowRefusalText(result.status));
+                }
+            }, 'gis-button-secondary');
+
+            const actions = createNodeElement('span', 'digi-node-row-actions');
+            actions.append(cancelButton, rerunButton, toggle);
+            head.append(title, actions);
+            row.append(head, line, refusal, panel.element);
+
+            function update(item) {
+                workflow = item.value;
+                details = item.details || null;
+                row.setAttribute('data-workflow-id', workflow.Id || '');
+
+                const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
+                name.textContent = [workflow.Name || 'Workflow', workflow.Version].filter(Boolean).join(' ');
+                state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow)].join(' \u00b7 ');
+
+                const value = nodeWorkflowProgress(workflow, details);
+                progress.hidden = !value;
+                if (value) {
+                    bar.setAttribute('aria-valuenow', String(value.percent));
+                    bar.setAttribute('aria-label', `${value.percent} %, ${value.text}`);
+                    bar.title = `${value.percent} %`;
+                    fill.style.width = `${value.percent}%`;
+                    numbers.textContent = value.text;
+                }
+
+                const steps = ((details || {}).Steps || []).filter(function (step) { return step.Status < 10; });
+                const isWaiting = workflow.Status === 3 && steps.some(function (step) { return step.WaitingCount > 0; })
+                    && !steps.some(function (step) { return step.RunningCount > 0; });
+                message.textContent = isWaiting ? 'Waiting for a machine.' : '';
+                message.hidden = !isWaiting;
+                line.hidden = progress.hidden && message.hidden;
+
+                cancelButton.hidden = !(workflow.Status === 3 || workflow.Status === 6);
+                rerunButton.hidden = !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
+                rerunButton.textContent = workflow.FailedCount > 0 ? 'Run the missing ones again' : 'Run again';
+
+                if (!panel.element.hidden) {
+                    panel.refresh(workflow, details);
+                }
+            }
+
+            return { element: row, update: update, open: function () { setOpen(true); } };
+        }
+
         // "Open job" of the Activity section: the job is opened here as a linked one is.
         document.addEventListener('digi:job-open', async function (event) {
             const jobId = ((event.detail || {}).jobId || '').toLowerCase();
@@ -3376,9 +3875,9 @@ const digiUser = (function () {
             });
         }
 
-        // The run form. null means not read yet: the scripts, the machines, the verdicts of the chosen script.
-        let packages = null;
-        let packagesLoading = false;
+        // The run form. null means not read yet: the workflows and scripts, the machines, the verdicts of the chosen script.
+        let choices = null;
+        let choicesLoading = false;
         let overviews = null;
         let fits = null;
         let controls = null;
@@ -3388,8 +3887,13 @@ const digiUser = (function () {
         let resolveFirstAnnouncement = null;
         const firstAnnouncement = new Promise(function (resolve) { resolveFirstAnnouncement = resolve; });
 
+        // The chosen workflow ({definition}) or script ({nodePackage}).
+        function selectedChoice() {
+            return (choices || []).find(function (choice) { return choice.value === scriptSelect.value; }) || null;
+        }
+
         function selectedPackage() {
-            return (packages || []).find(function (nodePackage) { return nodePackage.Id === scriptSelect.value; }) || null;
+            return (selectedChoice() || {}).nodePackage || null;
         }
 
         function showMessage(lines, isError) {
@@ -3426,11 +3930,11 @@ const digiUser = (function () {
             let reason = '';
             if (sending) {
                 reason = 'Sending\u2026';
-            } else if (packages === null) {
+            } else if (choices === null) {
                 reason = 'The scripts are not loaded yet.';
-            } else if (packages.length === 0) {
-                reason = 'No script to run yet.';
-            } else if (machineSelect && machineSelect.value === 'OwnNodes') {
+            } else if (choices.length === 0) {
+                reason = 'Nothing to run yet.';
+            } else if (machineSelect && machineSelect.value === 'OwnNodes' && selectedPackage()) {
                 const verdicts = ownOverviews().map(function (overview) { return fitOf((overview.Node || {}).Id); });
                 if (verdicts.length > 0 && verdicts.every(function (verdict) { return verdict && verdict.NodeFit === 3; })) {
                     const messages = verdicts.flatMap(function (verdict) { return (verdict.NodeFitItems || []).map(function (item) { return item.Message; }); }).filter(Boolean);
@@ -3529,7 +4033,8 @@ const digiUser = (function () {
 
         function showScript() {
             const manifest = ((selectedPackage() || {}).Manifest) || {};
-            const fields = nodeParameterFields(manifest.ParametersJson);
+            const definition = (selectedChoice() || {}).definition || null;
+            const fields = nodeParameterFields(definition ? definition.ParametersJson : manifest.ParametersJson);
             controls = fields === null ? null : fields.map(createNodeParameterControl);
 
             if (parametersElement) {
@@ -3544,7 +4049,7 @@ const digiUser = (function () {
             }
 
             if (requirementsElement) {
-                requirementsElement.textContent = nodeRequirementsText(manifest.Requirements);
+                requirementsElement.textContent = definition ? nodeWorkflowStepsText(definition) : nodeRequirementsText(manifest.Requirements);
                 requirementsElement.hidden = !requirementsElement.textContent;
             }
 
@@ -3552,27 +4057,54 @@ const digiUser = (function () {
             fits = null;
             machineSignature = '';
             renderMachines();
-            loadFits();
+            // A workflow has no verdict of its own: its steps choose their machines one by one.
+            if (!definition) {
+                loadFits();
+            }
         }
 
-        async function loadPackages() {
-            if (packagesLoading) {
+        async function loadChoices() {
+            if (choicesLoading) {
                 return;
             }
 
-            packagesLoading = true;
-            const result = await fetchNodeJson(`${baseUrl()}/user/nodes/packages`);
-            packagesLoading = false;
-            if (!result.ok || !result.data) {
+            choicesLoading = true;
+            const [result, definitionResult] = await Promise.all([
+                fetchNodeJson(`${baseUrl()}/user/nodes/packages`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/workflows/definitions`)
+            ]);
+            choicesLoading = false;
+            // A service without workflows answers 404: the scripts are offered all the same.
+            if (!result.ok || !result.data || (!definitionResult.ok && definitionResult.status !== 404)) {
                 updateRun();
                 return;
             }
 
-            packages = result.data.NodePackages || [];
-            scriptSelect.textContent = '';
-            for (const nodePackage of packages) {
+            const label = function (name, version) { return `${name}${version ? ` ${version}` : ''}`; };
+            const workflows = ((definitionResult.data && definitionResult.data.NodeWorkflows) || []).map(function (definition) {
+                return { value: `workflow:${definition.Name}@${definition.Version}`, label: label(definition.Name || 'Workflow', definition.Version), definition: definition };
+            });
+            const scripts = (result.data.NodePackages || []).map(function (nodePackage) {
                 const manifest = nodePackage.Manifest || {};
-                scriptSelect.appendChild(new Option(`${manifest.Name || 'Script'}${manifest.Version ? ` ${manifest.Version}` : ''}`, nodePackage.Id || ''));
+                return { value: nodePackage.Id || '', label: label(manifest.Name || 'Script', manifest.Version), nodePackage: nodePackage };
+            });
+            choices = workflows.concat(scripts);
+
+            scriptSelect.textContent = '';
+            for (const group of [{ label: 'Workflows', items: workflows }, { label: 'Scripts', items: scripts }]) {
+                if (group.items.length === 0) {
+                    continue;
+                }
+
+                // Without a workflow the list stays a plain list of scripts.
+                const parent = workflows.length === 0 ? scriptSelect : scriptSelect.appendChild(document.createElement('optgroup'));
+                if (parent !== scriptSelect) {
+                    parent.label = group.label;
+                }
+
+                for (const choice of group.items) {
+                    parent.appendChild(new Option(choice.label, choice.value));
+                }
             }
 
             showScript();
@@ -3594,7 +4126,7 @@ const digiUser = (function () {
                 noMachineElement.hidden = list.length > 0;
             }
 
-            if (changed && scriptSelect && scriptSelect.value) {
+            if (changed && scriptSelect && selectedPackage()) {
                 loadFits();
             }
 
@@ -3656,7 +4188,7 @@ const digiUser = (function () {
             // "Can run" of a machine opens the form with the script and that machine chosen (10 §2.1.1).
             document.addEventListener('digi:node-run', function (event) {
                 const detail = event.detail || {};
-                if (!(packages || []).some(function (nodePackage) { return nodePackage.Id === detail.packageId; })) {
+                if (!(choices || []).some(function (choice) { return choice.value === detail.packageId; })) {
                     return;
                 }
 
@@ -3693,9 +4225,9 @@ const digiUser = (function () {
             updateRun();
 
             runButton.addEventListener('click', async function () {
-                const packageId = scriptSelect ? scriptSelect.value : '';
+                const choice = scriptSelect ? selectedChoice() : null;
                 const machineValue = machineSelect ? machineSelect.value : 'OwnNodes';
-                if (!packageId || sending) {
+                if (!choice || sending) {
                     return;
                 }
 
@@ -3705,13 +4237,14 @@ const digiUser = (function () {
                     return;
                 }
 
-                // The wire names of the upstream's NodeJobCreateRequest: PackageId, Target, NodeId,
-                // InputJson (JSON as text), RequestId. Target is the number of the NodeJobTarget.
-                const body = {
-                    PackageId: packageId,
-                    Target: machineValue === 'OwnNodes' ? 2 : 1,
-                    InputJson: input.json
-                };
+                // The wire names of the upstream's NodeJobCreateRequest (PackageId, InputJson) and
+                // NodeWorkflowCreateRequest (Name, Version, ParametersJson), both with Target, NodeId
+                // and RequestId; the inputs travel as JSON text. Target is the number of the NodeJobTarget.
+                const definition = choice.definition || null;
+                const target = machineValue === 'OwnNodes' ? 2 : 1;
+                const body = definition
+                    ? { Name: definition.Name, Version: definition.Version, Target: target, ParametersJson: input.json }
+                    : { PackageId: choice.value, Target: target, InputJson: input.json };
 
                 if (body.Target === 1) {
                     body.NodeId = machineValue;
@@ -3727,7 +4260,7 @@ const digiUser = (function () {
                 sending = true;
                 showMessage('');
                 updateRun();
-                const result = await postNodeJson(`${baseUrl()}/user/nodes/jobs`, body);
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/${definition ? 'workflows' : 'jobs'}`, body);
                 sending = false;
                 updateRun();
 
@@ -3737,10 +4270,10 @@ const digiUser = (function () {
                 }
 
                 if (result.ok) {
-                    showMessage('Job created.', false);
+                    showMessage(definition ? 'Workflow started.' : 'Job created.', false);
                     await poll.refresh();
                 } else if (result.status !== 401) {
-                    showMessage(runRefusalText(result.status), true);
+                    showMessage(definition ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status), true);
                 }
             });
         }
