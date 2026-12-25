@@ -4530,6 +4530,32 @@ const digiUser = (function () {
             return linkedJob;
         }
 
+        // Removes an ended job or workflow for good (05 §5). The server says what has ended.
+        function createDeleteRunButton(kind, current, question, say) {
+            return createNodeButton('Delete', async function () {
+                say('');
+                const run = current();
+                if (!window.confirm(question(run))) {
+                    return;
+                }
+
+                // The wire name of UserNodeRunRemoveParameter.
+                const result = await postNodeJson(`${baseUrl()}/user/nodes/${kind}/remove`, { Id: run.Id });
+                if (result.ok || result.status === 404) {
+                    // A linked job that is gone is not asked for again.
+                    if ((run.Id || '').toLowerCase() === linkedJobId) {
+                        linkedJobId = '';
+                        linkedJob = null;
+                    }
+
+                    workflowDetails.delete(run.Id);
+                    await poll.refresh();
+                } else if (result.status !== 401) {
+                    say(result.status === 409 ? 'It has not fully ended yet. Try again in a moment.' : 'It could not be deleted. Try again later.');
+                }
+            }, 'gis-button-secondary');
+        }
+
         const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
 
@@ -4789,10 +4815,21 @@ const digiUser = (function () {
                 await poll.refresh();
             }, 'gis-button-secondary');
 
+            const deleteRefusal = createNodeElement('p', 'digi-node-reason');
+            deleteRefusal.setAttribute('role', 'status');
+            deleteRefusal.hidden = true;
+
+            const deleteButton = createDeleteRunButton('jobs', function () { return job; }, function () {
+                return `Delete this run of "${name.textContent}"? Its log, result and files are removed for good, also files you marked Keep. This cannot be undone.`;
+            }, function (text) {
+                deleteRefusal.textContent = text;
+                deleteRefusal.hidden = !text;
+            });
+
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(cancelButton, rerunButton, toggle);
+            actions.append(cancelButton, rerunButton, deleteButton, toggle);
             head.append(title, actions);
-            row.append(head, line, memory, approval.element, details.element);
+            row.append(head, line, memory, approval.element, deleteRefusal, details.element);
 
             function update(item) {
                 job = item.value;
@@ -4835,6 +4872,8 @@ const digiUser = (function () {
                 line.hidden = progress.hidden && message.hidden;
                 cancelButton.hidden = !(job.Status === 1 || job.Status === 2 || job.Status === 3 || job.Status === 4);
                 rerunButton.hidden = !(job.Status === 11 || job.Status === 12 || job.Status === 13);
+                // A job of a workflow goes with its workflow.
+                deleteButton.hidden = !(job.Status >= 10 && !job.WorkflowId);
                 showMemory();
             }
 
@@ -5044,8 +5083,12 @@ const digiUser = (function () {
                 }
             }, 'gis-button-secondary');
 
+            const deleteButton = createDeleteRunButton('workflows', function () { return workflow; }, function () {
+                return `Delete this run of "${name.textContent}"? Its logs, results and files are removed for good, also files you marked Keep. Results already stored in the shared data stay. This cannot be undone.`;
+            }, say);
+
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(cancelButton, rerunButton, toggle);
+            actions.append(cancelButton, rerunButton, deleteButton, toggle);
             head.append(title, actions);
             row.append(head, line, approval.element, refusal, trial, panel.element);
 
@@ -5086,6 +5129,7 @@ const digiUser = (function () {
                 // A trial is followed by "Run everything", never by a plain repeat.
                 rerunButton.hidden = !!workflow.IsTrial || !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
                 rerunButton.textContent = workflow.FailedCount > 0 ? 'Run the missing ones again' : 'Run again';
+                deleteButton.hidden = !(workflow.Status >= 10);
                 trialBadge.hidden = !workflow.IsTrial;
                 showTrial();
 
