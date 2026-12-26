@@ -4480,6 +4480,20 @@ const digiUser = (function () {
         const setupsElement = section.querySelector('[data-role="setups"]');
         const setupsEmptyElement = section.querySelector('[data-role="setups-empty"]');
 
+        // The results map page of the host (25 \u00a75); empty where the host has none.
+        const resultsMapElement = section.querySelector('[data-role="results-map"]');
+        const resultsMapUrl = (resultsMapElement && resultsMapElement.getAttribute('data-url')) || '';
+
+        // ?workflow=&version=&parameters=[&nodeId=] (25 \u00a74.3): the run form filled with these, for "Update" of the
+        // results map. It is only filled: nothing runs without the Run button.
+        const linkedQuery = new URLSearchParams(window.location.search);
+        let linkedRun = !linkedQuery.get('workflow') || !linkedQuery.get('parameters') ? null : {
+            name: linkedQuery.get('workflow'),
+            version: linkedQuery.get('version') || '',
+            parametersJson: linkedQuery.get('parameters'),
+            nodeId: linkedQuery.get('nodeId') || ''
+        };
+
         // Names by id; null marks an id the server no longer lists, so it is not asked for again.
         const machineNames = {};
         const packageInfos = {};
@@ -4880,6 +4894,15 @@ const digiUser = (function () {
             return { element: row, update: update, open: function () { setOpen(true); } };
         }
 
+        // Only a workflow with a step that makes building tiles has something to draw on a map.
+        function showMapLink(link) {
+            const definitions = (choices || []).map(function (choice) { return choice.definition; })
+                .filter(function (definition) { return !!definition && definition.Name === link.dataset.workflow; });
+            const definition = definitions.find(function (item) { return item.Version === link.dataset.version; }) || definitions[0];
+            const hasTiles = !!definition && (definition.Steps || []).some(function (step) { return step.PackageName === 'server.gis.buildingtiles'; });
+            link.hidden = !hasTiles || link.dataset.waiting === 'true';
+        }
+
         function createWorkflowRow() {
             let workflow = {};
             let details = null;
@@ -4897,6 +4920,9 @@ const digiUser = (function () {
             trialBadge.hidden = true;
             title.append(name, trialBadge, badge, state);
             const approval = createNodeApprovalCard('workflow', function () { poll.refresh(); });
+            const mapLink = createNodeElement('a', 'gis-button gis-button-secondary digi-node-map-link');
+            mapLink.textContent = 'Show on map';
+            mapLink.hidden = true;
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
             toggle.appendChild(createNodeIcon('chevron'));
@@ -5088,7 +5114,7 @@ const digiUser = (function () {
             }, say);
 
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(cancelButton, rerunButton, deleteButton, toggle);
+            actions.append(mapLink, cancelButton, rerunButton, deleteButton, toggle);
             head.append(title, actions);
             row.append(head, line, approval.element, refusal, trial, panel.element);
 
@@ -5131,6 +5157,15 @@ const digiUser = (function () {
                 rerunButton.textContent = workflow.FailedCount > 0 ? 'Run the missing ones again' : 'Run again';
                 deleteButton.hidden = !(workflow.Status >= 10);
                 trialBadge.hidden = !workflow.IsTrial;
+                if (resultsMapUrl) {
+                    mapLink.href = `${resultsMapUrl}?id=${encodeURIComponent(workflow.Id)}`;
+                    mapLink.dataset.workflow = workflow.Name || '';
+                    mapLink.dataset.version = workflow.Version || '';
+                    // A run that waits for approval has nothing to draw yet.
+                    mapLink.dataset.waiting = workflow.Status === 6 ? 'true' : 'false';
+                    showMapLink(mapLink);
+                }
+
                 showTrial();
 
                 if (!panel.element.hidden) {
@@ -5514,6 +5549,11 @@ const digiUser = (function () {
             }
 
             showScript();
+            openLinkedRun();
+            // The list may have arrived before the definitions.
+            if (listElement) {
+                listElement.querySelectorAll('.digi-node-map-link').forEach(showMapLink);
+            }
         }
 
         function announced(list) {
@@ -5776,22 +5816,35 @@ const digiUser = (function () {
         }
 
         function showSetupNotice(item, unused) {
+            if (!item) {
+                showFormNotice('', []);
+                return;
+            }
+
+            showFormNotice(`Opened from the saved setup \u201c${item.NodeRunSetup.Name}\u201d. Check it, then run.`,
+                (item.Differences || []).map(function (difference) { return difference.Message; }).concat(unusedLines(unused)));
+        }
+
+        function unusedLines(unused) {
+            return (unused || []).length > 0 ? [`No longer used: ${unused.join(', ')}.`] : [];
+        }
+
+        // What the form was filled from, above it, with what needs a look; nothing without a heading.
+        function showFormNotice(text_Heading, lines) {
             if (!setupNotice) {
                 return;
             }
 
             setupNotice.textContent = '';
-            setupNotice.hidden = !item;
-            if (!item) {
+            setupNotice.hidden = !text_Heading;
+            if (!text_Heading) {
                 return;
             }
 
             const heading = document.createElement('p');
-            heading.textContent = `Opened from the saved setup \u201c${item.NodeRunSetup.Name}\u201d. Check it, then run.`;
+            heading.textContent = text_Heading;
             setupNotice.appendChild(heading);
 
-            const lines = (item.Differences || []).map(function (difference) { return difference.Message; })
-                .concat((unused || []).length > 0 ? [`No longer used: ${unused.join(', ')}.`] : []);
             if (lines.length > 0) {
                 const list = createNodeElement('ul', 'digi-node-warning');
                 for (const text of lines) {
@@ -5814,12 +5867,51 @@ const digiUser = (function () {
             }
 
             preferredMachine = setup.Target === 1 ? setup.NodeId : 'OwnNodes';
+            // NewVersion is the server's NodeRunSetupChange 1.
+            const unused = fillRunForm(value, setup.ParametersJson, (item.Differences || []).some(function (difference) { return difference.Change === 1; }));
+
+            openedSetup = { id: setup.Id, value: value };
+            showSetupNotice(item, unused);
+            revealRunForm();
+            return true;
+        }
+
+        function openLinkedRun() {
+            if (linkedRun === null || choices === null || !scriptSelect) {
+                return;
+            }
+
+            const run = linkedRun;
+            linkedRun = null;
+            const exact = choices.find(function (choice) { return choice.value === `workflow:${run.name}@${run.version}`; });
+            const choice = exact || choices.find(function (item) { return !!item.definition && item.definition.Name === run.name; });
+            if (!choice) {
+                showMessage('This workflow can no longer be run.');
+                return;
+            }
+
+            preferredMachine = run.nodeId || 'OwnNodes';
+            const unused = fillRunForm(choice.value, run.parametersJson, !exact);
+            showFormNotice('Filled from the results map. Check it, then run.',
+                (exact ? [] : [`Version ${run.version} is no longer offered.`]).concat(unusedLines(unused)));
+            revealRunForm();
+        }
+
+        function revealRunForm() {
+            updateRun();
+            formElement.scrollIntoView({ block: 'start' });
+            scriptSelect.focus({ preventScroll: true });
+        }
+
+        // Chooses a script or workflow and fills its form with saved values, marking what needs a look. The names of
+        // the values it no longer asks for.
+        function fillRunForm(value, parametersJson, isNewVersion) {
             scriptSelect.value = value;
             showScript();
 
             let values = {};
             try {
-                values = JSON.parse(setup.ParametersJson || '{}') || {};
+                values = JSON.parse(parametersJson || '{}') || {};
             } catch (error) {
                 values = {};
             }
@@ -5827,11 +5919,9 @@ const digiUser = (function () {
             let unused = [];
             if (controls === null) {
                 if (inputArea) {
-                    inputArea.value = setup.ParametersJson || '{}';
+                    inputArea.value = parametersJson || '{}';
                 }
             } else {
-                // NewVersion is the server's NodeRunSetupChange 1.
-                const isNewVersion = (item.Differences || []).some(function (difference) { return difference.Change === 1; });
                 const names = new Set(controls.map(function (control) { return control.name; }));
                 unused = Object.keys(values).filter(function (name) { return !names.has(name); });
                 for (const control of controls) {
@@ -5849,12 +5939,7 @@ const digiUser = (function () {
                 }
             }
 
-            openedSetup = { id: setup.Id, value: value };
-            showSetupNotice(item, unused);
-            updateRun();
-            formElement.scrollIntoView({ block: 'start' });
-            scriptSelect.focus({ preventScroll: true });
-            return true;
+            return unused;
         }
 
         function createSetupRow() {

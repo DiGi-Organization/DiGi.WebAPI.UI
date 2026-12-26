@@ -56,6 +56,10 @@ webApplicationBuilder.Services.Configure<DiGi.User.WebAPI.UI.Classes.UserWebAPIU
     DiGi.User.WebAPI.UI.Constants.SettingsTab.Nodes
 ]);
 
+// This site has no map: Show on map of the Nodes tab opens the results map of the GIS site, where the visitor
+// may have to sign in (DiGi.GIS.WebAPI.UI#105).
+webApplicationBuilder.Services.Configure<DiGi.User.WebAPI.UI.Classes.UserWebAPIUIOptions>(userWebAPIUIOptions => userWebAPIUIOptions.ResultsMapUrl = "https://gis.digiproject.uk/nodes/map");
+
 webApplicationBuilder.Services.AddControllersWithViews();
 
 WebApplication webApplication = webApplicationBuilder.Build();
