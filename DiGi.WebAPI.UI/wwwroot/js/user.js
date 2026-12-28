@@ -1142,7 +1142,8 @@ const digiUser = (function () {
         34: 'there was nothing to calculate',
         35: 'a file it needs is gone',
         36: 'the parameters were refused',
-        37: 'the server\u2019s check disagreed with the results'
+        37: 'the server\u2019s check disagreed with the results',
+        38: 'the weather file of this area may not be passed on'
     };
 
     // The marks of a fit verdict (the server's NodeFit): fits, below recommended, below a minimum.
