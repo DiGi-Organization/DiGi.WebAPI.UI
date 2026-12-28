@@ -1707,7 +1707,8 @@
     gap: 0.3rem;
 }
 
-/* --- The tabs inside the Nodes page: a segmented bar, so it never reads as a second row of the settings tabs --- */
+/* --- The tabs inside one settings page (Nodes, Integrations): a segmented bar, so it never reads as a second row of
+   the settings tabs. The names stay digi-node-*, the bar the two pages share (digiUser.setupNodeTabs). --- */
 .digi-node-tabs {
     position: sticky;
     top: 0;
@@ -1771,8 +1772,9 @@
     display: contents;
 }
 
-/* A link to a tab opens it at its top, under the sticky bar. */
-.digi-node-panel [role="tabpanel"] {
+/* A link to a tab opens it at its top, under the sticky bar. Every panel of the Nodes and the Integrations page is
+   inside .settings-panel; setupNodeTabs is what gives it role="tabpanel". */
+.settings-panel [role="tabpanel"] {
     scroll-margin-top: 20rem;
 }
 
@@ -1822,7 +1824,7 @@
     margin-top: 0.4rem;
 }
 
-.digi-node-panel #settings-nodes-jobs .digi-node-job > :not(.digi-node-job-head) {
+.digi-node-panel #jobs .digi-node-job > :not(.digi-node-job-head) {
     margin-left: 1.3rem;
 }
 

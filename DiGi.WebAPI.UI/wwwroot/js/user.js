@@ -1477,8 +1477,9 @@ const digiUser = (function () {
     let revealNodeTab = function () { };
 
     /**
-     * Wires the tabs inside the Nodes page. Each link names its panel by the hash, so a tab has an address of
-     * its own, the back button works and a link to a job, a run or a part of a panel opens the right tab.
+     * Wires the tabs inside one settings page - the Nodes page and the Integrations page share this bar. Each link
+     * names its panel by the hash, so a tab has an address of its own, the back button works and a link to a job, a
+     * run or a part of a panel opens the right tab.
      *
      * Expected hooks: [data-role="node-tabs"], a tablist whose tabs link to the ids of their panels. Call it before
      * the other setup functions of the page, so that they find their panels in place.
@@ -1521,7 +1522,7 @@ const digiUser = (function () {
 
         function fromAddress() {
             const query = new URLSearchParams(window.location.search);
-            const hash = window.location.hash || (query.get('job') ? '#settings-nodes-jobs' : query.get('workflow') ? '#settings-nodes-calculate' : '');
+            const hash = window.location.hash || (query.get('job') ? '#jobs' : query.get('workflow') ? '#run' : '');
             const target = hash ? document.getElementById(hash.slice(1)) : null;
             show(tabs.find(function (tab) { return !!target && panelOf(tab).contains(target); }) || tabs[0]);
         }
@@ -6873,7 +6874,7 @@ const digiUser = (function () {
 
         // The "Nodes" tab of the settings pages carries the same count.
         function tabCounts() {
-            for (const tab of document.querySelectorAll('.settings-tab[href$="/settings/nodes"], .digi-node-tab[href$="#settings-nodes-activity"]')) {
+            for (const tab of document.querySelectorAll('.settings-tab[href$="/settings/nodes"], .digi-node-tab[href$="#activity"]')) {
                 if (!tab.querySelector('[data-role="bell-tab-count"]')) {
                     const count = createNodeElement('span', 'digi-node-tab-count');
                     count.setAttribute('data-role', 'bell-tab-count');
@@ -6968,7 +6969,7 @@ const digiUser = (function () {
             const link = createNodeElement('a', 'digi-node-bell-event');
             link.href = event.JobId
                 ? `${baseUrl()}/settings/nodes?job=${encodeURIComponent(event.JobId)}`
-                : `${baseUrl()}/settings/nodes#settings-nodes-activity`;
+                : `${baseUrl()}/settings/nodes#activity`;
             link.setAttribute('data-severity', String(event.Severity));
 
             const meta = createNodeElement('span', 'digi-node-bell-meta');
