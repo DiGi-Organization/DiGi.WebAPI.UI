@@ -1701,3 +1701,291 @@
     align-items: center;
     gap: 0.3rem;
 }
+
+/* --- The tabs inside the Nodes page: a segmented bar, so it never reads as a second row of the settings tabs --- */
+.digi-node-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+    margin-bottom: 1rem;
+    padding: 0.3rem;
+    border: 1px solid var(--border-color-card, #ddd);
+    border-radius: 8px;
+    background: var(--bg-card, #ffffff);
+    box-shadow: var(--shadow-small, 0 2px 4px rgba(0, 0, 0, 0.05));
+}
+
+.digi-node-tab {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.25rem;
+    padding: 0 0.9rem;
+    border-radius: 5px;
+    color: var(--text-muted, #666);
+    font-size: 0.925rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.digi-node-tab:hover {
+    background: var(--bg-table-zebra, #f8f9fa);
+    color: var(--text-dark, #333);
+}
+
+.digi-node-tab[aria-selected="true"] {
+    background: var(--primary-light, #e1f0fe);
+    color: var(--primary-hover, #005a9e);
+}
+
+.digi-node-tab:focus-visible {
+    outline: 2px solid var(--primary-color, #0078d4);
+    outline-offset: 1px;
+}
+
+/* Running or waiting jobs: information, so not the red of the unread count. */
+.digi-node-tab-active {
+    min-width: 1.25rem;
+    margin-left: 0.4rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--primary-color, #0078d4);
+    box-sizing: border-box;
+    color: #fff;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    text-align: center;
+}
+
+.digi-node-work {
+    display: contents;
+}
+
+/* A link to a tab opens it at its top, under the sticky bar. */
+.digi-node-panel [role="tabpanel"] {
+    scroll-margin-top: 20rem;
+}
+
+/* --- One right edge for the buttons of every row: text buttons of one width, then the icon columns --- */
+.digi-node-panel .digi-node-row-actions,
+.digi-node-panel .digi-node-event-actions {
+    display: flex;
+    flex: none;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.digi-node-panel .digi-node-row-actions .gis-button,
+.digi-node-panel .digi-node-event-actions .gis-button {
+    box-sizing: border-box;
+    min-width: 8rem;
+    min-height: 2rem;
+    margin: 0;
+}
+
+/* An icon a row does not offer keeps its column, so the ones beside it do not move. */
+.settings-panel.digi-node-panel .digi-node-row-actions .digi-node-delete[hidden],
+.settings-panel.digi-node-panel .digi-node-event-actions .digi-node-read[hidden] {
+    display: inline-flex !important;
+    visibility: hidden;
+}
+
+.digi-node-panel .digi-node-job-title {
+    align-items: center;
+}
+
+.digi-node-panel .digi-node-job-title .digi-node-badge {
+    margin-left: 0;
+}
+
+.digi-node-panel .digi-node-job-title .digi-node-job-state {
+    flex-basis: 100%;
+}
+
+.digi-node-panel .digi-node-job-head {
+    gap: 0.5rem 0.6rem;
+}
+
+.digi-node-panel .digi-node-job-head > .digi-node-dot {
+    align-self: flex-start;
+    margin-top: 0.4rem;
+}
+
+.digi-node-panel #settings-nodes-jobs .digi-node-job > :not(.digi-node-job-head) {
+    margin-left: 1.3rem;
+}
+
+.digi-node-dot[data-run="3"],
+.digi-node-dot[data-run="2"] {
+    border-color: #1565c0;
+    background: #1565c0;
+}
+
+.digi-node-dot[data-run="1"] {
+    background: transparent;
+}
+
+.digi-node-dot[data-run="4"],
+.digi-node-dot[data-run="5"],
+.digi-node-dot[data-run="6"] {
+    border-color: #f9a825;
+    background: #f9a825;
+}
+
+.digi-node-dot[data-run="10"] {
+    border-color: #2e7d32;
+    background: #2e7d32;
+}
+
+.digi-node-dot[data-run="11"] {
+    border-color: #c62828;
+    background: #c62828;
+}
+
+.digi-node-event-unread .digi-node-event-text {
+    font-weight: 600;
+}
+
+/* --- The foot of a form: a line above it, the main action last on the right --- */
+.digi-node-panel .settings-actions {
+    justify-content: flex-end;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-panel .settings-actions .gis-button,
+.digi-node-panel .digi-node-dialog-actions .gis-button,
+.digi-node-panel .settings-card-actions .gis-button {
+    box-sizing: border-box;
+    min-width: 8rem;
+    min-height: 2.25rem;
+}
+
+.digi-node-run-save {
+    margin-right: auto;
+}
+
+.digi-node-run-save:has(.digi-node-setup-name:not([hidden])) {
+    flex: 1 1 100%;
+    margin-bottom: 0.75rem;
+}
+
+.digi-node-run-save .digi-node-setup-save {
+    margin: 0;
+}
+
+.digi-node-run-foot .digi-node-reason[data-role="run-reason"] {
+    flex-basis: 100%;
+    text-align: right;
+}
+
+.digi-node-panel .digi-node-dialog-actions [data-role="notifications-reset"] {
+    margin-right: auto;
+}
+
+.digi-node-panel .digi-node-retention {
+    padding-top: 1rem;
+}
+
+/* --- Jobs and Activity on a screen with room: the head stays, the list scrolls under it --- */
+@media (min-width: 601px) and (min-height: 600px) {
+    .digi-node-panel:has(> .digi-node-fill:not([hidden])),
+    .digi-node-panel:has(> .digi-node-work > .digi-node-fill:not([hidden])) {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-height: 0;
+        padding-bottom: 1rem;
+    }
+
+    .digi-node-fill {
+        display: flex;
+        flex: 0 1 auto;
+        flex-direction: column;
+        min-height: 0;
+        margin-bottom: 0;
+        padding-bottom: 0;
+    }
+
+    .digi-node-fill > * {
+        flex: none;
+    }
+
+    /* The rows are as wide as the head above them; the scrollbar stands in the padding beside them. */
+    .digi-node-fill {
+        container-type: inline-size;
+    }
+
+    .digi-node-scroll > * {
+        box-sizing: border-box;
+        width: 100cqw;
+    }
+
+    .digi-node-fill > .digi-node-scroll {
+        flex: 0 1 auto;
+        min-height: 0;
+        margin: 0 -1.5rem;
+        padding: 0 0 1rem 1.5rem;
+        overflow-y: auto;
+        border-top: 1px solid var(--border-color-light, #e0e0e0);
+        scrollbar-gutter: stable;
+        overscroll-behavior: contain;
+    }
+}
+
+/* --- Phone: the tabs scroll sideways, the page scrolls, the buttons share the line --- */
+@media (max-width: 600px) {
+    .digi-node-tabs {
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .digi-node-tab {
+        flex: none;
+        min-height: 2.75rem;
+    }
+
+    .digi-node-panel .digi-node-job-head > .digi-node-row-actions,
+    .digi-node-panel .digi-node-event-actions {
+        flex: 1 1 100%;
+        justify-content: flex-end;
+    }
+
+    /* No room for an empty column: the buttons share the line, the icons stay at its end. */
+    .digi-node-panel .digi-node-row-actions .gis-button,
+    .digi-node-panel .digi-node-event-actions .gis-button {
+        flex: 0 1 8rem;
+        min-width: 0;
+        min-height: 2.75rem;
+        padding: 0 0.5rem;
+    }
+
+    .settings-panel.digi-node-panel .digi-node-row-actions .digi-node-delete[hidden],
+    .settings-panel.digi-node-panel .digi-node-event-actions .digi-node-read[hidden] {
+        display: none !important;
+    }
+
+    .digi-node-panel .digi-node-job-title {
+        flex: 1 1 0;
+    }
+
+    .digi-node-panel .settings-card-actions,
+    .digi-node-panel .settings-actions {
+        width: 100%;
+    }
+
+    .digi-node-panel .settings-card-actions .gis-button,
+    .digi-node-panel .settings-actions > .gis-button {
+        flex: 1 1 0;
+    }
+
+    .digi-node-run-save {
+        flex: 1 1 100%;
+    }
+}

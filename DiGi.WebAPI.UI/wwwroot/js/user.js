@@ -1463,6 +1463,108 @@ const digiUser = (function () {
         return button;
     }
 
+    // A button of a row that is only an icon: the same square in the same column of every row.
+    function createNodeIconButton(icon, label, action, className) {
+        const button = createNodeButton('', action);
+        button.className = `digi-node-icon ${className || ''}`.trim();
+        button.appendChild(createNodeIcon(icon));
+        button.setAttribute('aria-label', label);
+        button.title = label;
+        return button;
+    }
+
+    // Set by setupNodeTabs: brings the tab forward that holds an element, before it is scrolled to.
+    let revealNodeTab = function () { };
+
+    /**
+     * Wires the tabs inside the Nodes page. Each link names its panel by the hash, so a tab has an address of
+     * its own, the back button works and a link to a job, a run or a part of a panel opens the right tab.
+     *
+     * Expected hooks: [data-role="node-tabs"], a tablist whose tabs link to the ids of their panels. Call it before
+     * the other setup functions of the page, so that they find their panels in place.
+     */
+    function setupNodeTabs() {
+        const bar = document.querySelector('[data-role="node-tabs"]');
+        if (!bar) {
+            return;
+        }
+
+        const tabs = Array.from(bar.querySelectorAll('[role="tab"]'));
+        const panelOf = function (tab) { return document.getElementById(tab.hash.slice(1)); };
+
+        function show(selected) {
+            for (const tab of tabs) {
+                const isSelected = tab === selected;
+                tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+                tab.tabIndex = isSelected ? 0 : -1;
+                panelOf(tab).hidden = !isSelected;
+            }
+
+            reveal();
+        }
+
+        // On a phone the bar scrolls sideways; the counts arrive later and widen it.
+        function reveal() {
+            const selected = tabs.find(function (tab) { return tab.getAttribute('aria-selected') === 'true'; });
+            if (selected) {
+                bar.scrollLeft = selected.offsetLeft - 48;
+            }
+        }
+
+        function select(tab) {
+            if (tab.getAttribute('aria-selected') !== 'true') {
+                // Without the query: a job link was followed, and must not win over the tab chosen now.
+                history.pushState(null, '', window.location.pathname + tab.hash);
+                show(tab);
+            }
+        }
+
+        function fromAddress() {
+            const query = new URLSearchParams(window.location.search);
+            const hash = window.location.hash || (query.get('job') ? '#settings-nodes-jobs' : query.get('workflow') ? '#settings-nodes-calculate' : '');
+            const target = hash ? document.getElementById(hash.slice(1)) : null;
+            show(tabs.find(function (tab) { return !!target && panelOf(tab).contains(target); }) || tabs[0]);
+        }
+
+        const observer = window.ResizeObserver ? new ResizeObserver(reveal) : null;
+        for (const tab of tabs) {
+            if (observer) {
+                observer.observe(tab);
+            }
+
+            const panel = panelOf(tab);
+            tab.id = `${panel.id}-link`;
+            tab.setAttribute('aria-controls', panel.id);
+            panel.setAttribute('role', 'tabpanel');
+            panel.setAttribute('aria-labelledby', tab.id);
+            tab.addEventListener('click', function (event) {
+                event.preventDefault();
+                select(tab);
+            });
+        }
+
+        bar.addEventListener('keydown', function (event) {
+            const index = tabs.indexOf(document.activeElement);
+            const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+            if (index !== -1 && next !== undefined) {
+                event.preventDefault();
+                const tab = tabs[(next + tabs.length) % tabs.length];
+                select(tab);
+                tab.focus();
+            }
+        });
+
+        window.addEventListener('popstate', fromAddress);
+        window.addEventListener('hashchange', fromAddress);
+        revealNodeTab = function (element) {
+            const tab = tabs.find(function (item) { return panelOf(item).contains(element); });
+            if (tab) {
+                select(tab);
+            }
+        };
+        fromAddress();
+    }
+
     /**
      * Builds one element with a class.
      *
@@ -2147,7 +2249,8 @@ const digiUser = (function () {
     const nodeIconPaths = {
         chevron: ['m6 9 6 6 6-6'],
         more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
-        trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5']
+        trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
+        check: ['m5 12 5 5 9-10']
     };
 
     /**
@@ -2754,6 +2857,7 @@ const digiUser = (function () {
             }
 
             function open() {
+                revealNodeTab(row);
                 show(true);
                 row.scrollIntoView({ block: 'nearest' });
                 toggle.focus();
@@ -3860,7 +3964,7 @@ const digiUser = (function () {
             message.hidden = !text;
         }
 
-        const openButton = createNodeButton('Save', async function () {
+        const openButton = createNodeButton('Save as setup', async function () {
             say('');
             panel.hidden = false;
             openButton.hidden = true;
@@ -3926,7 +4030,7 @@ const digiUser = (function () {
         });
 
         panel.hidden = true;
-        panel.append(label, confirmButton, cancelButton);
+        panel.append(label, cancelButton, confirmButton);
         element.append(openButton, panel, message);
         return element;
     }
@@ -4546,7 +4650,7 @@ const digiUser = (function () {
 
         // Removes an ended job or workflow for good (05 §5). The server says what has ended.
         function createDeleteRunButton(kind, current, question, say) {
-            return createNodeButton('Delete', async function () {
+            return createNodeIconButton('trash', 'Delete this run', async function () {
                 say('');
                 const run = current();
                 if (!window.confirm(question(run))) {
@@ -4567,7 +4671,7 @@ const digiUser = (function () {
                 } else if (result.status !== 401) {
                     say(result.status === 409 ? 'It has not fully ended yet. Try again in a moment.' : 'It could not be deleted. Try again later.');
                 }
-            }, 'gis-button-secondary');
+            }, 'digi-node-delete');
         }
 
         const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
@@ -4674,6 +4778,14 @@ const digiUser = (function () {
                     return { id: nodePackage.Id, name: { name: manifest.Name || 'Script', version: manifest.Version || '', sha256: nodePackage.Sha256 || '' } };
                 });
 
+            const tabCount = document.querySelector('[data-role="jobs-tab-count"]');
+            if (tabCount) {
+                const count = all.filter(function (item) { return item.value.Status < 10; }).length;
+                tabCount.textContent = String(count);
+                tabCount.title = `${count} running or waiting`;
+                tabCount.hidden = count === 0;
+            }
+
             const statuses = all.map(function (item) { return `${item.key}:${item.value.Status}`; }).join(',');
             if (statuses !== runsSignature) {
                 if (runsSignature !== null) {
@@ -4728,6 +4840,8 @@ const digiUser = (function () {
             const name = createNodeElement('span', 'digi-node-name');
             const state = createNodeElement('span', 'digi-node-job-state');
             const badge = createNodeElement('span', 'digi-node-badge');
+            const dot = createNodeElement('span', 'digi-node-dot');
+            dot.setAttribute('aria-hidden', 'true');
             title.append(name, badge, state);
             const approval = createNodeApprovalCard('job', function () { poll.refresh(); });
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
@@ -4842,12 +4956,13 @@ const digiUser = (function () {
 
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(cancelButton, rerunButton, deleteButton, toggle);
-            head.append(title, actions);
+            head.append(dot, title, actions);
             row.append(head, line, memory, approval.element, deleteRefusal, details.element);
 
             function update(item) {
                 job = item.value;
                 row.setAttribute('data-job-id', job.Id || '');
+                dot.setAttribute('data-run', String(job.Status));
 
                 const machineId = job.ClaimedNodeId || job.NodeId;
                 const machineName = machineId ? context.machineOf(machineId) : 'Any machine';
@@ -4855,7 +4970,7 @@ const digiUser = (function () {
 
                 // A job waiting for its machine names it in the status already.
                 name.textContent = packageName;
-                state.textContent = [job.Status === 5 ? '' : machineName, nodeJobStatusText(job, machineName)].filter(Boolean).join(' \u00b7 ');
+                state.textContent = [job.Status === 5 ? '' : machineName, nodeJobStatusText(job, machineName), formatAge(job.CreatedAt)].filter(Boolean).join(' \u00b7 ');
                 badge.textContent = nodeStartedByText(job);
                 badge.hidden = !badge.textContent;
                 // A request that waits shows its answer card in the row itself (19 §5).
@@ -4918,6 +5033,8 @@ const digiUser = (function () {
             const trialBadge = createNodeElement('span', 'digi-node-badge');
             trialBadge.textContent = 'Trial';
             trialBadge.hidden = true;
+            const dot = createNodeElement('span', 'digi-node-dot');
+            dot.setAttribute('aria-hidden', 'true');
             title.append(name, trialBadge, badge, state);
             const approval = createNodeApprovalCard('workflow', function () { poll.refresh(); });
             const mapLink = createNodeElement('a', 'gis-button gis-button-secondary digi-node-map-link');
@@ -5115,17 +5232,18 @@ const digiUser = (function () {
 
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(mapLink, cancelButton, rerunButton, deleteButton, toggle);
-            head.append(title, actions);
+            head.append(dot, title, actions);
             row.append(head, line, approval.element, refusal, trial, panel.element);
 
             function update(item) {
                 workflow = item.value;
                 details = item.details || null;
                 row.setAttribute('data-workflow-id', workflow.Id || '');
+                dot.setAttribute('data-run', String(workflow.Status));
 
                 const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
                 name.textContent = [workflow.Name || 'Workflow', workflow.Version].filter(Boolean).join(' ');
-                state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow)].join(' \u00b7 ');
+                state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow), formatAge(workflow.CreatedAt)].join(' \u00b7 ');
                 badge.textContent = nodeStartedByText(workflow);
                 badge.hidden = !badge.textContent;
                 approval.element.hidden = workflow.Status !== 6;
@@ -5154,7 +5272,8 @@ const digiUser = (function () {
                 cancelButton.hidden = workflow.Status !== 3;
                 // A trial is followed by "Run everything", never by a plain repeat.
                 rerunButton.hidden = !!workflow.IsTrial || !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
-                rerunButton.textContent = workflow.FailedCount > 0 ? 'Run the missing ones again' : 'Run again';
+                rerunButton.textContent = workflow.FailedCount > 0 ? 'Run missing' : 'Run again';
+                rerunButton.title = workflow.FailedCount > 0 ? 'Run only the parts that are missing' : '';
                 deleteButton.hidden = !(workflow.Status >= 10);
                 trialBadge.hidden = !workflow.IsTrial;
                 if (resultsMapUrl) {
@@ -5183,6 +5302,7 @@ const digiUser = (function () {
                 return;
             }
 
+            revealNodeTab(listElement);
             linkedJobId = jobId;
             linkedJob = null;
             linkedMissing = false;
@@ -5648,6 +5768,7 @@ const digiUser = (function () {
                     renderMachines();
                 }
 
+                revealNodeTab(scriptSelect);
                 scriptSelect.scrollIntoView({ block: 'center' });
                 scriptSelect.focus({ preventScroll: true });
             });
@@ -5767,7 +5888,7 @@ const digiUser = (function () {
             }
 
             if (result.ok) {
-                showMessage(trial ? 'Trial started.' : definition ? 'Workflow started.' : 'Job created.', false);
+                showMessage(`${trial ? 'Trial started.' : definition ? 'Workflow started.' : 'Job created.'} Follow it under Jobs.`, false);
                 if (body.SetupId) {
                     openedSetup = null;
                     showSetupNotice(null);
@@ -6001,7 +6122,7 @@ const digiUser = (function () {
                 }
 
                 if (result.ok) {
-                    say('Started.');
+                    say('Started. Follow it under Jobs.');
                     await poll.refresh();
                     await loadSetups();
                     return;
@@ -6023,7 +6144,7 @@ const digiUser = (function () {
 
             const openButton = createNodeButton('Open', async function () { open(); }, 'gis-button-secondary');
 
-            const deleteButton = createNodeButton('Delete', async function () {
+            const deleteButton = createNodeIconButton('trash', 'Delete this setup', async function () {
                 const setup = item.NodeRunSetup;
                 if (!window.confirm(`Delete the saved setup "${setup.Name}"? Runs made from it stay.`)) {
                     return;
@@ -6041,7 +6162,7 @@ const digiUser = (function () {
                 } else if (result.status !== 401) {
                     say('The setup could not be deleted. Try again later.');
                 }
-            }, 'gis-button-secondary');
+            }, 'digi-node-delete');
 
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
@@ -6369,35 +6490,6 @@ const digiUser = (function () {
         }
     }
 
-    // A link to a section of the Nodes tab (the bell's "All activity") is followed before the sections above
-    // it have their content, so they push it away. It is brought back while they grow, until the visitor does
-    // something or a few seconds have passed.
-    function keepSectionInView(section) {
-        if (!window.ResizeObserver || !section.parentElement) {
-            return;
-        }
-
-        const observer = new ResizeObserver(function () { section.scrollIntoView({ block: 'start' }); });
-        const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
-
-        function release() {
-            observer.disconnect();
-            for (const input of inputs) {
-                window.removeEventListener(input, release, true);
-            }
-        }
-
-        for (const input of inputs) {
-            window.addEventListener(input, release, { capture: true, passive: true });
-        }
-
-        for (const element of section.parentElement.children) {
-            observer.observe(element);
-        }
-
-        window.setTimeout(release, 5 * 1000);
-    }
-
     /**
      * Wires the Activity section of the Nodes tab: every event the server still keeps (90 days by
      * default), newest first, filterable by machine, job and category - the filtering is the
@@ -6666,7 +6758,7 @@ const digiUser = (function () {
                 }
             }, 'settings-button-danger digi-node-disown');
 
-            const readButton = createNodeButton('Mark read', async function () {
+            const readButton = createNodeIconButton('check', 'Mark as read', async function () {
                 // The wire name of the upstream's NodeEventReadRequest.
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/events/read`, { Ids: [event.Id] });
                 if (!result.ok) {
@@ -6679,7 +6771,7 @@ const digiUser = (function () {
                 update(event);
                 document.dispatchEvent(new CustomEvent('digi:events-read'));
                 await poll.refresh();
-            }, 'gis-button-secondary');
+            }, 'digi-node-read');
 
             // The notice "a token asked to cancel" (NodeEventType 49) has its button here (19 §5).
             const cancelAskedButton = createNodeButton('Cancel the job', async function () {
@@ -6694,7 +6786,7 @@ const digiUser = (function () {
 
             const body = createNodeElement('div', 'digi-node-event-body');
             body.append(text, head);
-            actions.append(openButton, machineButton, rerunButton, cancelAskedButton, disownButton, readButton);
+            actions.append(disownButton, cancelAskedButton, rerunButton, machineButton, openButton, readButton);
             row.append(body, actions);
 
             function update(value) {
@@ -6716,6 +6808,7 @@ const digiUser = (function () {
                 // (NodeEventType 2) has nothing left to remove.
                 disownButton.hidden = !(event.Severity === 5 && event.NodeId && event.Type !== 2 && (machines === null || machines.has(event.NodeId)));
                 readButton.hidden = !!event.ReadAt;
+                row.classList.toggle('digi-node-event-unread', !event.ReadAt);
             }
 
             return { element: row, update: update };
@@ -6723,10 +6816,6 @@ const digiUser = (function () {
 
         setupNodeNotifications(section);
         poll.start();
-
-        if (window.location.hash === `#${sectionId}`) {
-            keepSectionInView(section);
-        }
     }
 
     // What a row of the bell is about, by the server's NodeEventSeverity: the bell counts these three.
@@ -6782,7 +6871,7 @@ const digiUser = (function () {
 
         // The "Nodes" tab of the settings pages carries the same count.
         function tabCounts() {
-            for (const tab of document.querySelectorAll('.settings-tab[href$="/settings/nodes"]')) {
+            for (const tab of document.querySelectorAll('.settings-tab[href$="/settings/nodes"], .digi-node-tab[href$="#settings-nodes-activity"]')) {
                 if (!tab.querySelector('[data-role="bell-tab-count"]')) {
                     const count = createNodeElement('span', 'digi-node-tab-count');
                     count.setAttribute('data-role', 'bell-tab-count');
@@ -7109,7 +7198,7 @@ const digiUser = (function () {
             resetButton.type = 'button';
             resetButton.textContent = 'Reset to default';
             const buttons = createNodeElement('div', 'settings-actions');
-            buttons.append(saveButton, resetButton);
+            buttons.append(resetButton, saveButton);
             form.appendChild(buttons);
 
             // The upstream takes one setting at a time; the first refusal stops the round.
@@ -7304,6 +7393,7 @@ const digiUser = (function () {
         setupSettingsForm: setupSettingsForm,
         setupPasswordForm: setupPasswordForm,
         createMeter: createMeter,
+        setupNodeTabs: setupNodeTabs,
         setupNodes: setupNodes,
         setupNodePairing: setupNodePairing,
         setupNodeJobs: setupNodeJobs,
