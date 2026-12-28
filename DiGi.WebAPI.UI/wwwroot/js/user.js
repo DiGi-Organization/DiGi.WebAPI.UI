@@ -4310,6 +4310,8 @@ const digiUser = (function () {
             lines.push(`${report.StoredCount > 0 ? 'The rest was' : 'The results were'} kept private: your account may not write shared data. They stay yours.`);
         } else if (reason === 'SolverVersion') {
             lines.push('Nothing was stored in the shared data: the results were made with another solver version than the server\u2019s. They stay yours.');
+        } else if (reason === 'Trial') {
+            lines.push('Nothing was stored in the shared data: this was a trial run. The results stay yours.');
         } else if (reason) {
             lines.push('Some results were kept private.');
         }
