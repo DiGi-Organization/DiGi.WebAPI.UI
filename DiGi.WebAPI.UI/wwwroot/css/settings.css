@@ -999,6 +999,11 @@
     margin-bottom: 0.25rem;
 }
 
+/* The labels above end closer to their field, so the hint must not move up as it does under a plain label. */
+.digi-node-parameter .settings-field-hint {
+    margin-top: 0.5rem;
+}
+
 .digi-node-check {
     display: flex;
     align-items: center;
