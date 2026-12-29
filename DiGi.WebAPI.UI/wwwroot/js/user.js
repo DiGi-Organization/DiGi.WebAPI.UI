@@ -1246,8 +1246,9 @@ const digiUser = (function () {
                 body: JSON.stringify(body)
             });
 
+            // A refusal has no body, but for the one that says the plan does not include a script.
             let data = null;
-            if (response.ok) {
+            if (response.ok || response.status === 403) {
                 try {
                     data = firstItem(await response.json());
                 } catch (error) {
@@ -1686,18 +1687,26 @@ const digiUser = (function () {
         machineSelect.addEventListener('change', alwaysText);
 
         async function load() {
-            const [machines, packages, details] = await Promise.all([
+            const [machines, packages, details, definitions] = await Promise.all([
                 fetchNodeJson(`${baseUrl()}/user/nodes`),
                 kind === 'job' ? fetchNodeJson(`${baseUrl()}/user/nodes/packages`) : null,
                 // The request itself: the job and workflow lists leave the input out.
-                fetchNodeJson(`${baseUrl()}/user/nodes/${kind}s/item?id=${encodeURIComponent(request.Id)}`)
+                fetchNodeJson(`${baseUrl()}/user/nodes/${kind}s/item?id=${encodeURIComponent(request.Id)}`),
+                kind === 'workflow' ? fetchNodeJson(`${baseUrl()}/user/nodes/workflows/definitions`) : null
             ]);
+
+            rememberNodePlans(packages && packages.data);
+            rememberNodePlans(definitions && definitions.data);
+            const definition = ((definitions && definitions.data && definitions.data.NodeWorkflows) || [])
+                .find(function (item) { return item.Name === request.Name && item.Version === request.Version; });
+            let packageNames = ((definition && definition.Steps) || []).map(function (step) { return step.PackageName; });
 
             let fits = [];
             if (kind === 'job') {
                 const nodePackage = ((packages.data && packages.data.NodePackages) || []).find(function (item) { return item.Id === request.PackageId; });
                 const manifest = (nodePackage && nodePackage.Manifest) || {};
                 script = nodePackage ? { name: [manifest.Name, manifest.Version].filter(Boolean).join(' '), trust: manifest.Trust } : null;
+                packageNames = [manifest.Name];
 
                 // The marks are the server's verdicts (NodeFit).
                 const result = await fetchNodeJson(`${baseUrl()}/user/nodes/packages/fit?packageId=${encodeURIComponent(request.PackageId)}`);
@@ -1735,9 +1744,12 @@ const digiUser = (function () {
             // A rule covers signed DiGi scripts only (19 §2); a workflow of DiGi's definitions is made of them.
             alwaysButton.hidden = kind === 'job' && !(script && script.trust === 1);
             alwaysText();
-            runButton.hidden = !details.ok;
-            alwaysButton.hidden = alwaysButton.hidden || !details.ok;
-            if (!details.ok) {
+            const planText = nodePlanText(packageNames);
+            runButton.hidden = !details.ok || !!planText;
+            alwaysButton.hidden = alwaysButton.hidden || !details.ok || !!planText;
+            if (planText) {
+                say(planText);
+            } else if (!details.ok) {
                 say('The input of this request could not be read, so it can only be denied. Reload the page to try again.');
             } else if (!machines.ok) {
                 say('The machines could not be read. Reload the page to choose another one.');
@@ -1771,6 +1783,9 @@ const digiUser = (function () {
                 say(`${isRun ? 'You ran it' : 'You denied it'}: ${text}.`);
             } else if (result.status === 401) {
                 say('Your session has ended.', true);
+                return;
+            } else if (nodeRefusedPlanText(result)) {
+                say(nodeRefusedPlanText(result));
                 return;
             } else if (result.status === 403) {
                 say(isAlways
@@ -3835,7 +3850,9 @@ const digiUser = (function () {
         ].filter(Boolean).join(' \u00b7 ');
         const count = estimate.MeasureCount;
         const basis = range && count > 0 ? `From ${count} earlier ${count === 1 ? 'run' : 'runs'} of yours.` : '';
-        return [time, size, data, basis].filter(Boolean);
+        const missing = (estimate.MissingPackageNames || []).length > 0
+            ? `Not in your plan: ${estimate.MissingPackageNames.join(', ')}. Ask the operator to add it before you run this.` : '';
+        return [missing, time, size, data, basis].filter(Boolean);
     }
 
     // "1 h 40 min \u2013 2 h 30 min, took 2 h 5 min" of a run that stored an estimate; empty without one.
@@ -4230,6 +4247,52 @@ const digiUser = (function () {
     function nodeWorkflowStepsText(definition) {
         const names = (definition.Steps || []).map(function (step) { return step.PackageName || step.Id; }).filter(Boolean);
         return names.length > 0 ? `Steps: ${names.join(' \u2192 ')}.` : '';
+    }
+
+    // The plan of the account by script name, as the lists of scripts and workflows last said it
+    // (NodePackagePlan). A server step has none: it needs no grant.
+    const nodePlans = new Map();
+
+    function rememberNodePlans(data) {
+        for (const plan of (data && data.Plans) || []) {
+            nodePlans.set(plan.PackageName, plan);
+        }
+    }
+
+    // Why the plan does not let the account run these scripts; empty when nothing stands against it.
+    function nodePlanText(packageNames) {
+        const date = function (value) { return value ? new Date(value).toLocaleDateString() : ''; };
+        const reasons = [];
+        for (const name of new Set(packageNames)) {
+            const plan = nodePlans.get(name);
+            const state = plan ? plan.State : 0;
+            // NodePackagePlanState: 3 = Missing, 4 = NotStarted, 5 = Ended, 6 = TrialUsedUp.
+            const why = state === 3 ? 'there is no grant'
+                : state === 4 ? `it starts on ${date(plan.StartsAt)}`
+                    : state === 5 ? `it ended on ${date(plan.EndsAt)}`
+                        : state === 6 ? 'the calculations of the trial are used up' : '';
+            if (why) {
+                reasons.push(`\u201c${name}\u201d (${why})`);
+            }
+        }
+
+        return reasons.length > 0 ? `Your plan does not include ${reasons.join(', ')}. Ask the operator to add it.` : '';
+    }
+
+    // The server's sentence of a run it refused for the plan; empty for any other answer.
+    function nodeRefusedPlanText(result) {
+        return result.status === 403 && result.data && result.data.Code === 'PackageNotInPlan' ? result.data.Message || '' : '';
+    }
+
+    // Disables a button of a row for the plan, and gives it back only when the plan had taken it: a row
+    // is updated while its button may be busy with a click.
+    function setNodePlanReason(button, reasonElement, reason) {
+        if (!reason && !button.dataset.plan) {
+            return;
+        }
+
+        button.dataset.plan = reason ? 'true' : '';
+        setNodeDisabledReason(button, reasonElement, reason);
     }
 
     // The sentence a refused start of a workflow shows, by the status the relay answered.
@@ -4929,7 +4992,7 @@ const digiUser = (function () {
                     if (answer.ok) {
                         await poll.refresh();
                     } else if (answer.status !== 401) {
-                        note.textContent = runRefusalText(answer.status);
+                        note.textContent = nodeRefusedPlanText(answer) || runRefusalText(answer.status);
                     }
                 });
                 memory.append(button, note);
@@ -4943,7 +5006,13 @@ const digiUser = (function () {
 
             const rerunButton = createNodeButton('Run again', async function () {
                 // The wire name of UserNodeJobRerunParameter; no PackageId means the same script.
-                await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: job.Id });
+                const answer = await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: job.Id });
+                if (nodeRefusedPlanText(answer)) {
+                    setNodePlanReason(rerunButton, planNote, nodeRefusedPlanText(answer));
+                    await refreshPlans();
+                    return;
+                }
+
                 await poll.refresh();
             }, 'gis-button-secondary');
 
@@ -4961,7 +5030,9 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(cancelButton, rerunButton, deleteButton, toggle);
             head.append(dot, title, actions);
-            row.append(head, line, memory, approval.element, deleteRefusal, details.element);
+            const planNote = createNodeElement('p', 'digi-node-reason');
+            planNote.hidden = true;
+            row.append(head, line, memory, approval.element, planNote, deleteRefusal, details.element);
 
             function update(item) {
                 job = item.value;
@@ -5005,6 +5076,7 @@ const digiUser = (function () {
                 line.hidden = progress.hidden && message.hidden;
                 cancelButton.hidden = !(job.Status === 1 || job.Status === 2 || job.Status === 3 || job.Status === 4);
                 rerunButton.hidden = !(job.Status === 11 || job.Status === 12 || job.Status === 13);
+                setNodePlanReason(rerunButton, planNote, rerunButton.hidden ? '' : nodePlanText([(context.packageOf(job.PackageId) || {}).name]));
                 // A job of a workflow goes with its workflow.
                 deleteButton.hidden = !(job.Status >= 10 && !job.WorkflowId);
                 showMemory();
@@ -5110,7 +5182,7 @@ const digiUser = (function () {
                         note.textContent = 'Workflow started.';
                         await poll.refresh();
                     } else if (result.status !== 401) {
-                        note.textContent = nodeWorkflowRefusalText(result.status);
+                        note.textContent = nodeRefusedPlanText(result) || nodeWorkflowRefusalText(result.status);
                     }
                 }
 
@@ -5138,6 +5210,10 @@ const digiUser = (function () {
                     }, 'gis-button-secondary'));
 
                 trial.append(estimate, runButton_Trial, question, note);
+                const planText = choicePlanText(`workflow:${trialled.Name}@${trialled.Version}`);
+                if (planText) {
+                    setNodeDisabledReason(runButton_Trial, note, planText);
+                }
 
                 // An estimate counts against the allowance of an hour, so only a fresh trial asks for one.
                 if (Date.now() - Date.parse(trialled.FinishedAt || '') > 24 * 60 * 60 * 1000) {
@@ -5226,7 +5302,10 @@ const digiUser = (function () {
                 if (result.ok) {
                     await poll.refresh();
                 } else if (result.status !== 401) {
-                    say(nodeWorkflowRefusalText(result.status));
+                    say(nodeRefusedPlanText(result) || nodeWorkflowRefusalText(result.status));
+                    if (nodeRefusedPlanText(result)) {
+                        await refreshPlans();
+                    }
                 }
             }, 'gis-button-secondary');
 
@@ -5237,7 +5316,9 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(mapLink, cancelButton, rerunButton, deleteButton, toggle);
             head.append(dot, title, actions);
-            row.append(head, line, approval.element, refusal, trial, panel.element);
+            const planNote = createNodeElement('p', 'digi-node-reason');
+            planNote.hidden = true;
+            row.append(head, line, approval.element, planNote, refusal, trial, panel.element);
 
             function update(item) {
                 workflow = item.value;
@@ -5276,6 +5357,7 @@ const digiUser = (function () {
                 cancelButton.hidden = workflow.Status !== 3;
                 // A trial is followed by "Run everything", never by a plain repeat.
                 rerunButton.hidden = !!workflow.IsTrial || !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
+                setNodePlanReason(rerunButton, planNote, rerunButton.hidden ? '' : choicePlanText(`workflow:${workflow.Name}@${workflow.Version}`));
                 rerunButton.textContent = workflow.FailedCount > 0 ? 'Run missing' : 'Run again';
                 rerunButton.title = workflow.FailedCount > 0 ? 'Run only the parts that are missing' : '';
                 deleteButton.hidden = !(workflow.Status >= 10);
@@ -5382,6 +5464,33 @@ const digiUser = (function () {
             return (overviews || []).filter(function (overview) { return overview.Role !== 2; });
         }
 
+        // The scripts a choice of the form, or a definition of a workflow, runs on a machine.
+        function choicePackageNames(choice) {
+            if (!choice) {
+                return [];
+            }
+
+            return choice.definition
+                ? (choice.definition.Steps || []).map(function (step) { return step.PackageName; })
+                : [((choice.nodePackage || {}).Manifest || {}).Name];
+        }
+
+        function choicePlanText(value) {
+            return nodePlanText(choicePackageNames((choices || []).find(function (choice) { return choice.value === value; })));
+        }
+
+        // Read again after a run or a refusal: a grant may have ended, or a trial used a calculation.
+        async function refreshPlans() {
+            const [packages, definitions] = await Promise.all([
+                fetchNodeJson(`${baseUrl()}/user/nodes/packages`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/workflows/definitions`)
+            ]);
+            rememberNodePlans(packages.data);
+            rememberNodePlans(definitions.data);
+            updateRun();
+            showSetups();
+        }
+
         function updateRun() {
             if (!runButton) {
                 return;
@@ -5394,6 +5503,8 @@ const digiUser = (function () {
                 reason = 'The scripts are not loaded yet.';
             } else if (choices.length === 0) {
                 reason = 'Nothing to run yet.';
+            } else if (nodePlanText(choicePackageNames(selectedChoice()))) {
+                reason = nodePlanText(choicePackageNames(selectedChoice()));
             } else if (machineSelect && machineSelect.value === 'OwnNodes' && selectedPackage()) {
                 const verdicts = ownOverviews().map(function (overview) { return fitOf((overview.Node || {}).Id); });
                 if (verdicts.length > 0 && verdicts.every(function (verdict) { return verdict && verdict.NodeFit === 3; })) {
@@ -5642,6 +5753,9 @@ const digiUser = (function () {
                 return;
             }
 
+            rememberNodePlans(result.data);
+            rememberNodePlans(definitionResult.data);
+
             const label = function (name, version) { return `${name}${version ? ` ${version}` : ''}`; };
             const trials = (definitionResult.data && definitionResult.data.TrialWorkflows) || [];
             trialElementCount = (definitionResult.data && definitionResult.data.TrialElementCount) || null;
@@ -5673,6 +5787,7 @@ const digiUser = (function () {
             }
 
             showScript();
+            showSetups();
             openLinkedRun();
             // The list may have arrived before the definitions.
             if (listElement) {
@@ -5902,8 +6017,14 @@ const digiUser = (function () {
                 if (body.SetupId) {
                     await loadSetups();
                 }
+
+                await refreshPlans();
             } else if (result.status !== 401) {
-                showMessage(definition ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status), true);
+                const planText = nodeRefusedPlanText(result);
+                showMessage(planText || (definition ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status)), true);
+                if (planText) {
+                    await refreshPlans();
+                }
             }
         }
 
@@ -6085,6 +6206,8 @@ const digiUser = (function () {
             message.hidden = true;
             const parameters = createNodeElement('div', 'digi-node-job-details');
             parameters.hidden = true;
+            const planNote = createNodeElement('p', 'digi-node-reason');
+            planNote.hidden = true;
 
             function say(text) {
                 message.textContent = text;
@@ -6142,7 +6265,7 @@ const digiUser = (function () {
                 }
 
                 if (result.status !== 401) {
-                    say(setup.WorkflowName ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status));
+                    say(nodeRefusedPlanText(result) || (setup.WorkflowName ? nodeWorkflowRefusalText(result.status) : runRefusalText(result.status)));
                 }
             });
 
@@ -6182,7 +6305,7 @@ const digiUser = (function () {
             const actions = createNodeElement('span', 'digi-node-row-actions');
             actions.append(runButton_Setup, openButton, deleteButton, toggle);
             head.append(title, actions);
-            row.append(head, last, warnings, message, parameters);
+            row.append(head, last, warnings, planNote, message, parameters);
 
             function update(value) {
                 item = value;
@@ -6211,6 +6334,7 @@ const digiUser = (function () {
                 warnings.hidden = differences.length === 0;
                 // A setup that differs from its last run is only opened, so the user sees what changed.
                 runButton_Setup.hidden = differences.length > 0;
+                setNodePlanReason(runButton_Setup, planNote, choicePlanText(setup.WorkflowName ? `workflow:${setup.WorkflowName}@${item.Version}` : item.PackageId));
                 // Unavailable is the server's NodeRunSetupChange 6.
                 openButton.hidden = differences.some(function (difference) { return difference.Change === 6; });
                 parameters.textContent = nodeInputText(setup.ParametersJson) || 'No parameters.';
@@ -6741,7 +6865,7 @@ const digiUser = (function () {
 
             const rerunButton = createNodeButton('Run again', async function () {
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/jobs/rerun`, { Id: event.JobId });
-                say(result.ok ? 'The job is queued again.' : rerunRefusalText(result.status), !result.ok);
+                say(result.ok ? 'The job is queued again.' : nodeRefusedPlanText(result) || rerunRefusalText(result.status), !result.ok);
                 if (result.ok) {
                     document.dispatchEvent(new CustomEvent('digi:jobs-changed'));
                     await poll.refresh();
