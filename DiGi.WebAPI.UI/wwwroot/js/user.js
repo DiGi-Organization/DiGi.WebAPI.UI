@@ -4759,6 +4759,47 @@ const digiUser = (function () {
         return { element: element, refresh: refresh };
     }
 
+    // The period filter of the Jobs and the Activity list (today, 24 hours, one week, all): the choice stays as this
+    // browser last had it, as it does in the tray program.
+    function keepNodePeriod(periodFilter, key) {
+        if (!periodFilter) {
+            return;
+        }
+
+        let kept = null;
+        try {
+            kept = window.localStorage.getItem(key);
+        } catch {
+            // A browser that keeps nothing for the site starts with 24 hours each time.
+        }
+
+        if (Array.from(periodFilter.options).some(function (option) { return option.value === kept; })) {
+            periodFilter.value = kept;
+        }
+
+        periodFilter.addEventListener('change', function () {
+            try {
+                window.localStorage.setItem(key, periodFilter.value);
+            } catch {
+                // Nothing is kept; the list is narrowed all the same.
+            }
+        });
+    }
+
+    // The time before which a list shows nothing, or null for no lower end.
+    function nodePeriodStart(periodFilter) {
+        switch (periodFilter ? periodFilter.value : 'all') {
+            case 'today':
+                return new Date().setHours(0, 0, 0, 0);
+            case 'day':
+                return Date.now() - 24 * 60 * 60 * 1000;
+            case 'week':
+                return Date.now() - 7 * 24 * 60 * 60 * 1000;
+            default:
+                return null;
+        }
+    }
+
     /**
      * Wires the Jobs section of the Nodes tab: one list of jobs and workflows, newest first (20, "Show
      * more" up to 200), each with its progress, its Cancel and Run again buttons and expandable
@@ -4770,6 +4811,7 @@ const digiUser = (function () {
      *
      * Expected hooks inside sectionId: [data-role="list"] (its data-json-tree names the host's
      * json-tree.js), [data-role="empty"], [data-role="status"], [data-role="more"] (button),
+     * [data-role="filter-run-period"] and [data-role="filter-run-status"] (selects), [data-role="run-period-note"],
      * [data-role="job-missing"] (shown when the linked job does not exist), and for the run form: [data-role="run-form"], [data-role="run-empty"] (shown with no machine),
      * [data-role="run-script"] (select), [data-role="run-requirements"], [data-role="run-parameters"]
      * (the generated fields), [data-role="run-json"] holding [data-role="run-input"] (the input as JSON,
@@ -4836,6 +4878,9 @@ const digiUser = (function () {
         const workflowDetails = new Map();
 
         const moreButton = section.querySelector('[data-role="more"]');
+        const periodFilter = section.querySelector('[data-role="filter-run-period"]');
+        const statusFilter = section.querySelector('[data-role="filter-run-status"]');
+        const periodNote = section.querySelector('[data-role="run-period-note"]');
         const missingElement = section.querySelector('[data-role="job-missing"]');
         const context = {
             treeUrl: (listElement && listElement.getAttribute('data-json-tree')) || `${baseUrl()}/js/json-tree.js`,
@@ -4907,6 +4952,7 @@ const digiUser = (function () {
 
         const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
+        keepNodePeriod(periodFilter, 'digi-node-jobs-period');
 
         // A list of names is read when a job names an id that is not known yet, and only then.
         async function readNames(names, ids, route, property, nameOf) {
@@ -4953,6 +4999,26 @@ const digiUser = (function () {
             const jobs = ((result.data && result.data.NodeJobs) || []).slice();
             const workflows = (workflowResult.data && workflowResult.data.NodeWorkflows) || [];
 
+            // One status is asked of the server, which reaches past the newest runs; the lists above are still
+            // read, since the count on the tab and the saved setups rest on them.
+            const status = statusFilter ? statusFilter.value : '';
+            const state = /^\d+$/.test(status) ? Number(status) : null;
+            let listedJobs = jobs;
+            let listedWorkflows = workflows;
+            if (state !== null) {
+                // A workflow has no status of every number a job has, and the service refuses one it does not know.
+                const [stateResult, stateWorkflowResult] = await Promise.all([
+                    fetchNodeJson(`${baseUrl()}/user/nodes/jobs?take=${take}&standalone=true&state=${state}`),
+                    state in nodeWorkflowStatusTexts ? fetchNodeJson(`${baseUrl()}/user/nodes/workflows?take=${take}&state=${state}`) : Promise.resolve({ ok: true, data: null })
+                ]);
+                if (!stateResult.ok || (!stateWorkflowResult.ok && stateWorkflowResult.status !== 404)) {
+                    return null;
+                }
+
+                listedJobs = (stateResult.data && stateResult.data.NodeJobs) || [];
+                listedWorkflows = (stateWorkflowResult.data && stateWorkflowResult.data.NodeWorkflows) || [];
+            }
+
             await Promise.all(workflows.map(async function (workflow) {
                 if (workflow.Status >= 10) {
                     // Its open panel reads it once more, for the files.
@@ -4970,19 +5036,36 @@ const digiUser = (function () {
                 return { key: `job:${job.Id || ''}`, createdAt: job.CreatedAt, value: job };
             };
 
-            const all = jobs.map(jobItem).concat(workflows.map(function (workflow) {
-                return { key: `workflow:${workflow.Id}`, isWorkflow: true, createdAt: workflow.CreatedAt, value: workflow, details: workflowDetails.get(workflow.Id) };
-            }));
-            all.sort(function (first, second) { return Date.parse(second.createdAt || '') - Date.parse(first.createdAt || ''); });
+            const itemsOf = function (jobList, workflowList) {
+                return jobList.map(jobItem).concat(workflowList.map(function (workflow) {
+                    return { key: `workflow:${workflow.Id}`, isWorkflow: true, createdAt: workflow.CreatedAt, value: workflow, details: workflowDetails.get(workflow.Id) };
+                })).sort(function (first, second) { return Date.parse(second.createdAt || '') - Date.parse(first.createdAt || ''); });
+            };
+
+            const all = itemsOf(jobs, workflows);
+            const listed = state === null ? all : itemsOf(listedJobs, listedWorkflows);
+
+            // A run that has not ended stays in view however old it is, so the list agrees with the count on the tab.
+            const start = nodePeriodStart(periodFilter);
+            const isOld = function (createdAt) { return start !== null && (Date.parse(createdAt || '') || 0) < start; };
+            const isHidden = function (item) { return item.value.Status >= 10 && isOld(item.createdAt); };
+            const matched = listed.filter(function (item) { return !isHidden(item) && (status !== 'active' || item.value.Status < 10); });
 
             // The newest of both together; the linked job stays however old it is.
-            const items = all.filter(function (item, index) { return index < take || (!item.isWorkflow && isLinked(item.value)); });
+            const isLinkedItem = function (item) { return !item.isWorkflow && isLinked(item.value); };
+            const items = matched.filter(function (item, index) { return index < take || isLinkedItem(item); });
             if (moreButton) {
-                moreButton.hidden = !((jobs.length >= take || workflows.length >= take || all.length > take) && take < 200);
+                // A full list of the server may hold more for the period only when its oldest run is still inside it.
+                const reaches = function (list) { return list.length >= take && !isOld(list[list.length - 1].CreatedAt); };
+                moreButton.hidden = !((reaches(listedJobs) || reaches(listedWorkflows) || matched.length > take) && take < 200);
             }
 
-            if (linkedJobId && !linkedMissing && !jobs.some(isLinked)) {
-                const linked = await readLinkedJob();
+            if (periodNote) {
+                periodNote.hidden = !listed.some(isHidden);
+            }
+
+            if (linkedJobId && !linkedMissing && !items.some(isLinkedItem)) {
+                const linked = jobs.concat(listedJobs).find(isLinked) || await readLinkedJob();
                 if (linked) {
                     items.unshift(jobItem(linked));
                 }
@@ -4997,13 +5080,15 @@ const digiUser = (function () {
                 await Promise.race([firstAnnouncement, new Promise(function (resolve) { window.setTimeout(resolve, 2000); })]);
             }
 
-            await readNames(machineNames, jobs.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(workflows.map(function (workflow) { return workflow.NodeId; })),
+            const named = state === null ? jobs : jobs.concat(listedJobs);
+            const namedWorkflows = state === null ? workflows : workflows.concat(listedWorkflows);
+            await readNames(machineNames, named.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(namedWorkflows.map(function (workflow) { return workflow.NodeId; })),
                 '/user/nodes', 'NodeOverviews', function (overview) {
                     const machine = overview.Node || {};
                     return { id: machine.Id, name: machine.DisplayName || machine.MachineName || 'Machine' };
                 });
 
-            await readNames(packageInfos, jobs.map(function (job) { return job.PackageId; }),
+            await readNames(packageInfos, named.map(function (job) { return job.PackageId; }),
                 '/user/nodes/packages', 'NodePackages', function (nodePackage) {
                     const manifest = nodePackage.Manifest || {};
                     return { id: nodePackage.Id, name: { name: manifest.Name || 'Script', displayName: manifest.DisplayName || '', version: manifest.Version || '', sha256: nodePackage.Sha256 || '' } };
@@ -5042,6 +5127,7 @@ const digiUser = (function () {
 
             if (emptyElement) {
                 emptyElement.hidden = items.length > 0;
+                emptyElement.textContent = status !== '' ? 'No jobs with this status.' : listed.length > 0 ? 'No jobs in this period.' : 'No jobs yet.';
             }
 
             // 10 §2.3: 3 s while a job starts, runs or stops (also a fresh Queued), 10 s while jobs
@@ -5565,6 +5651,12 @@ const digiUser = (function () {
         });
 
         document.addEventListener('digi:jobs-changed', function () { poll.refresh(); });
+
+        for (const filter of [periodFilter, statusFilter]) {
+            if (filter) {
+                filter.addEventListener('change', function () { poll.refresh(); });
+            }
+        }
 
         if (moreButton) {
             moreButton.addEventListener('click', async function () {
@@ -6993,35 +7085,7 @@ const digiUser = (function () {
 
         const rows = listElement ? createNodeRows(listElement, createEventRow) : null;
         const poll = createNodePoll(section, 30 * 1000, load);
-
-        // The period stays as this browser last had it, as it does in the tray program.
-        const periodKey = 'digi-node-activity-period';
-        if (periodFilter) {
-            let kept = null;
-            try {
-                kept = window.localStorage.getItem(periodKey);
-            } catch {
-                // A browser that keeps nothing for the site starts with 24 hours each time.
-            }
-
-            if (Array.from(periodFilter.options).some(function (option) { return option.value === kept; })) {
-                periodFilter.value = kept;
-            }
-        }
-
-        // The time before which events are not shown, or null for every one the server keeps.
-        function periodStart() {
-            switch (periodFilter ? periodFilter.value : 'all') {
-                case 'today':
-                    return new Date().setHours(0, 0, 0, 0);
-                case 'day':
-                    return Date.now() - 24 * 60 * 60 * 1000;
-                case 'week':
-                    return Date.now() - 7 * 24 * 60 * 60 * 1000;
-                default:
-                    return null;
-            }
-        }
+        keepNodePeriod(periodFilter, 'digi-node-activity-period');
 
         // The events on screen by id, read under the filters of shownFilters; olderCursor asks for the
         // page before the oldest of them.
@@ -7070,7 +7134,7 @@ const digiUser = (function () {
 
             // The server filters by read state; an event marked since its page was read is dropped here.
             const isRead = readFilter && readFilter.value ? readFilter.value === 'true' : null;
-            const start = periodStart();
+            const start = nodePeriodStart(periodFilter);
             const isBefore = function (event) { return start !== null && (Date.parse(event.CreatedAt) || 0) < start; };
             const events = Array.from(shown.values()).filter(function (event) {
                 return (isRead === null || !!event.ReadAt === isRead) && !isBefore(event);
@@ -7231,12 +7295,6 @@ const digiUser = (function () {
         // The period narrows what is already read, so nothing is asked of the server again.
         if (periodFilter) {
             periodFilter.addEventListener('change', function () {
-                try {
-                    window.localStorage.setItem(periodKey, periodFilter.value);
-                } catch {
-                    // Nothing is kept; the list is narrowed all the same.
-                }
-
                 say('');
                 render();
             });
