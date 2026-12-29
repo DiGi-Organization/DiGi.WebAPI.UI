@@ -1143,7 +1143,8 @@ const digiUser = (function () {
         35: 'a file it needs is gone',
         36: 'the parameters were refused',
         37: 'the server\u2019s check disagreed with the results',
-        38: 'the weather file of this area may not be passed on'
+        38: 'the weather file of this area may not be passed on',
+        39: 'the buildings of the chosen counties are nearest to different weather stations'
     };
 
     // The marks of a fit verdict (the server's NodeFit): fits, below recommended, below a minimum.
@@ -2267,6 +2268,7 @@ const digiUser = (function () {
         chevron: ['m6 9 6 6 6-6'],
         more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
         trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
+        question: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3', 'M12 17h.01'],
         check: ['m5 12 5 5 9-10']
     };
 
@@ -3094,7 +3096,7 @@ const digiUser = (function () {
 
                 const runnable = (verdict.NodeFit === 1 || verdict.NodeFit === 2) && !!document.querySelector('[data-role="run-script"]');
                 const text = runnable ? createNodeElement('button', 'digi-node-canrun-run') : document.createElement('span');
-                text.textContent = `${fit.Name || 'Script'}${fit.Version ? ` ${fit.Version}` : ''}${reasons.length > 0 ? ` \u2014 ${reasons.join('; ')}` : ''}`;
+                text.textContent = `${nodeTitle(nodeTitles.get(`package:${fit.Name}`), fit.Name || 'Script', fit.Version)}${reasons.length > 0 ? ` \u2014 ${reasons.join('; ')}` : ''}`;
                 if (runnable) {
                     text.type = 'button';
                     text.addEventListener('click', function () {
@@ -3484,21 +3486,86 @@ const digiUser = (function () {
         return county.ids.length > 1 ? `${county.name} (${county.code}, ${county.ids.length} parts)` : `${county.name} (${county.code})`;
     }
 
+    let nodeFieldCount = 0;
+
+    // The "?" beside a name: what the field is for, shown on hover, keyboard focus or a tap.
+    function createNodeHelp(label, text) {
+        nodeFieldCount += 1;
+        const help = createNodeElement('span', 'digi-node-help');
+        const button = createNodeElement('button', 'digi-node-help-button');
+        button.type = 'button';
+        button.setAttribute('aria-label', `About ${label}`);
+        button.appendChild(createNodeIcon('question'));
+        const tip = createNodeElement('span', 'digi-node-help-text');
+        tip.id = `digi-node-help-${nodeFieldCount}`;
+        tip.setAttribute('role', 'tooltip');
+        tip.textContent = text;
+        button.setAttribute('aria-describedby', tip.id);
+        help.append(button, tip);
+
+        // A touch screen neither hovers nor focuses a button on a tap, so a tap opens it and a tap elsewhere closes it.
+        const close = function (event) {
+            if (event && help.contains(event.target)) {
+                return;
+            }
+
+            help.classList.remove('digi-node-help-open');
+            document.removeEventListener('click', close, true);
+        };
+
+        button.addEventListener('click', function () {
+            if (help.classList.toggle('digi-node-help-open')) {
+                document.addEventListener('click', close, true);
+            } else {
+                close();
+            }
+        });
+        button.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                close();
+                button.blur();
+            }
+        });
+
+        return help;
+    }
+
+    // A name over its field, with the "?" after it when there is something to say. The "?" is kept out of
+    // the label: a button inside a label would take the label from the field.
+    function createNodeField(text, control, hint) {
+        if (!hint) {
+            const fieldLabel = createNodeElement('label', 'settings-field-label');
+            fieldLabel.append(document.createTextNode(text), control);
+            return fieldLabel;
+        }
+
+        nodeFieldCount += 1;
+        control.id = `digi-node-field-${nodeFieldCount}`;
+        const field = createNodeElement('div', 'settings-field-label');
+        const row = createNodeElement('div', 'digi-node-label-row');
+        const fieldLabel = document.createElement('label');
+        fieldLabel.htmlFor = control.id;
+        fieldLabel.textContent = text;
+        row.append(fieldLabel, createNodeHelp(text.replace(/ \*$/, ''), hint));
+        field.append(row, control);
+        return field;
+    }
+
     /**
      * Builds the county picker: a search by name, and the chosen counties as removable chips.
      *
      * @param {string} label - The label of the field.
+     * @param {string} [hint] - What the field is for, shown under the "?" beside the label.
      * @returns {{element: HTMLElement, ids: function(): number[], set: function(number[])}} The picker; set
      *     chooses counties by their ids.
      */
-    function createNodeCountyPicker(label) {
+    function createNodeCountyPicker(label, hint) {
         const element = createNodeElement('div', 'digi-node-county');
-        const fieldLabel = createNodeElement('label', 'settings-field-label');
         const input = document.createElement('input');
         input.type = 'search';
         input.autocomplete = 'off';
         input.placeholder = 'County name, 3 letters or more';
-        fieldLabel.append(document.createTextNode(label), input);
+        const fieldLabel = createNodeField(label, input, hint);
 
         const chips = createNodeElement('ul', 'digi-node-chips');
         const note = createNodeElement('p', 'settings-field-hint');
@@ -3622,18 +3689,17 @@ const digiUser = (function () {
         const label = field.required ? `${field.label} *` : field.label;
         const element = createNodeElement('div', 'digi-node-parameter');
         element.setAttribute('data-parameter', field.name);
+        element.setAttribute('data-label', field.label);
         const missing = { value: undefined, error: field.required ? `${field.label} is required.` : '' };
         let read = null;
         let set = null;
 
         function labelled(control) {
-            const fieldLabel = createNodeElement('label', 'settings-field-label');
-            fieldLabel.append(document.createTextNode(label), control);
-            element.appendChild(fieldLabel);
+            element.appendChild(createNodeField(label, control, field.hint));
         }
 
         if (field.kind === 'counties') {
-            const picker = createNodeCountyPicker(label);
+            const picker = createNodeCountyPicker(label, field.hint);
             element.appendChild(picker.element);
             read = function () {
                 const ids = picker.ids();
@@ -3657,7 +3723,13 @@ const digiUser = (function () {
             checkbox.checked = schema.default === true;
             const fieldLabel = createNodeElement('label', 'digi-node-check');
             fieldLabel.append(checkbox, document.createTextNode(field.label));
-            element.appendChild(fieldLabel);
+            if (field.hint) {
+                const row = createNodeElement('div', 'digi-node-label-row');
+                row.append(fieldLabel, createNodeHelp(field.label, field.hint));
+                element.appendChild(row);
+            } else {
+                element.appendChild(fieldLabel);
+            }
             read = function () { return { value: checkbox.checked, error: '' }; };
             set = function (value) {
                 checkbox.checked = value === true;
@@ -3753,12 +3825,6 @@ const digiUser = (function () {
             };
         }
 
-        if (field.hint) {
-            const hint = createNodeElement('p', 'settings-field-hint');
-            hint.textContent = field.hint;
-            element.appendChild(hint);
-        }
-
         function mark(text) {
             element.classList.add('digi-node-parameter-marked');
             const note = createNodeElement('p', 'digi-node-warning');
@@ -3851,7 +3917,7 @@ const digiUser = (function () {
         const count = estimate.MeasureCount;
         const basis = range && count > 0 ? `From ${count} earlier ${count === 1 ? 'run' : 'runs'} of yours.` : '';
         const missing = (estimate.MissingPackageNames || []).length > 0
-            ? `Not in your plan: ${estimate.MissingPackageNames.join(', ')}. Ask the operator to add it before you run this.` : '';
+            ? `Not in your plan: ${estimate.MissingPackageNames.map(function (name) { return nodeTitles.get(`package:${name}`) || name; }).join(', ')}. Ask the operator to add it before you run this.` : '';
         return [missing, time, size, data, basis].filter(Boolean);
     }
 
@@ -4243,9 +4309,54 @@ const digiUser = (function () {
     const nodeWorkflowStatusTexts = { 3: 'Running', 6: 'Awaiting approval', 10: 'Succeeded', 11: 'Failed', 12: 'Canceled' };
     const nodeWorkflowStepStatusTexts = { 1: 'Waiting', 3: 'Running', 10: 'Done', 11: 'Failed', 12: 'Canceled' };
 
-    // "Steps: gis.tiles \u2192 solar.radiation." of a workflow's definition.
+    // The display names the lists of scripts and workflows last said, by what they name; a run of an older
+    // version takes the name of the newest one.
+    const nodeTitles = new Map();
+
+    function rememberNodeTitles(definitions, packages) {
+        for (const nodePackage of (packages && packages.NodePackages) || []) {
+            const manifest = nodePackage.Manifest || {};
+            if (manifest.DisplayName) {
+                nodeTitles.set(`package:${manifest.Name}`, manifest.DisplayName);
+            }
+        }
+
+        for (const definition of (definitions && definitions.NodeWorkflows) || []) {
+            if (definition.DisplayName) {
+                nodeTitles.set(`workflow:${definition.Name}`, definition.DisplayName);
+                nodeTitles.set(`workflow:${definition.Name}@${definition.Version}`, definition.DisplayName);
+            }
+
+            for (const step of definition.Steps || []) {
+                if (step.DisplayName) {
+                    nodeTitles.set(`step:${definition.Name}@${definition.Version}/${step.Id}`, step.DisplayName);
+                    nodeTitles.set(`package:${step.PackageName}`, step.DisplayName);
+                }
+            }
+        }
+    }
+
+    // "Solar Building Radiation (1.0.1)", or "solar.buildingradiation (1.0.1)" without a display name.
+    function nodeTitle(displayName, name, version) {
+        return `${displayName || name}${version ? ` (${version})` : ''}`;
+    }
+
+    function nodeWorkflowTitle(name, version) {
+        return nodeTitle(nodeTitles.get(`workflow:${name}@${version}`) || nodeTitles.get(`workflow:${name}`), name || 'Workflow', version);
+    }
+
+    // A step is named by what it does; without a display name by its package.
+    function nodeStepTitle(workflowName, workflowVersion, stepId, packageName, packageVersion) {
+        return nodeTitles.get(`step:${workflowName}@${workflowVersion}/${stepId}`)
+            || nodeTitles.get(`package:${packageName}`)
+            || nodeTitle(null, packageName || stepId || 'Step', packageVersion);
+    }
+
+    // "Steps: Split buildings into tiles \u2192 Get weather data." of a workflow's definition.
     function nodeWorkflowStepsText(definition) {
-        const names = (definition.Steps || []).map(function (step) { return step.PackageName || step.Id; }).filter(Boolean);
+        const names = (definition.Steps || []).map(function (step) {
+            return nodeStepTitle(definition.Name, definition.Version, step.Id, step.PackageName, step.PackageVersion);
+        });
         return names.length > 0 ? `Steps: ${names.join(' \u2192 ')}.` : '';
     }
 
@@ -4272,7 +4383,7 @@ const digiUser = (function () {
                     : state === 5 ? `it ended on ${date(plan.EndsAt)}`
                         : state === 6 ? 'the calculations of the trial are used up' : '';
             if (why) {
-                reasons.push(`\u201c${name}\u201d (${why})`);
+                reasons.push(`\u201c${nodeTitles.get(`package:${name}`) || name}\u201d (${why})`);
             }
         }
 
@@ -4452,7 +4563,7 @@ const digiUser = (function () {
             const item = document.createElement('li');
             const head = createNodeElement('div', 'digi-node-workflow-step-head');
             const name = createNodeElement('span', 'digi-node-name');
-            name.textContent = step.PackageName || step.StepId || 'Step';
+            name.textContent = nodeStepTitle(current && current.Name, current && current.Version, step.StepId, step.PackageName);
             const state = createNodeElement('span', 'digi-node-job-state');
             const counts = [
                 nodeWorkflowStepStatusTexts[step.Status] || 'Unknown',
@@ -4497,29 +4608,78 @@ const digiUser = (function () {
             }
 
             let pinned = output.Pinned;
+            const expiresAt = Date.parse(output.ExpiresAt || '');
+            // The server refuses a download and Keep from this moment, also before it has removed the file.
+            const isPast = () => expiresAt <= Date.now();
+            const isExpired = () => !pinned && isPast();
+
             const actions = createNodeElement('span', 'digi-node-row-actions');
             const download = createNodeElement('a', 'gis-button gis-button-secondary');
-            download.href = `${baseUrl()}/user/nodes/artifacts?sha256=${encodeURIComponent(output.Sha256)}`;
             download.setAttribute('download', '');
             download.textContent = 'Download';
+            download.addEventListener('click', function (event) {
+                if (isExpired()) {
+                    event.preventDefault();
+                    showPinned();
+                }
+            });
 
-            const pinButton = createNodeButton('Keep', async function () {
+            // Not createNodeButton: it enables the button again after every click.
+            const pinButton = createNodeElement('button', 'gis-button gis-button-secondary');
+            pinButton.type = 'button';
+            pinButton.addEventListener('click', async function () {
+                if (isExpired()) {
+                    showPinned();
+                    return;
+                }
+
+                pinButton.disabled = true;
                 // The wire names of UserNodeArtifactPinParameter.
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/artifacts/pin`, { Sha256: output.Sha256, Pinned: !pinned });
                 if (result.ok) {
                     pinned = !pinned;
                     output.Pinned = pinned;
                     showPinned();
-                } else if (result.status !== 401) {
+                    return;
+                }
+
+                pinButton.disabled = false;
+                if (result.status !== 401) {
                     state.textContent = 'That could not be changed. Try again later.';
                 }
-            }, 'gis-button-secondary');
+            });
 
             function showPinned() {
+                const expired = isExpired();
+                if (expired) {
+                    download.removeAttribute('href');
+                    download.setAttribute('aria-disabled', 'true');
+                } else {
+                    download.href = `${baseUrl()}/user/nodes/artifacts?sha256=${encodeURIComponent(output.Sha256)}`;
+                    download.removeAttribute('aria-disabled');
+                }
+
+                pinButton.disabled = expired;
                 pinButton.textContent = pinned ? 'Release' : 'Keep';
-                pinButton.title = pinned ? 'Let it be deleted after the usual time' : 'Keep it until you release it';
-                const expiresAt = Date.parse(output.ExpiresAt || '');
-                state.textContent = pinned ? 'Kept' : (Number.isNaN(expiresAt) ? '' : `Deleted after ${formatDateTime(output.ExpiresAt)}`);
+                pinButton.title = !pinned
+                    ? 'Keep it until you release it'
+                    : (isPast() ? 'Its time has passed: once released, it cannot be downloaded or kept again' : 'Let it be deleted after the usual time');
+
+                if (pinned) {
+                    state.textContent = 'Kept';
+                } else if (Number.isNaN(expiresAt)) {
+                    state.textContent = '';
+                } else {
+                    state.textContent = expired
+                        ? `Expired ${formatDateTime(output.ExpiresAt)}: it can no longer be downloaded or kept`
+                        : `Available until ${formatDateTime(output.ExpiresAt)}, then deleted`;
+                }
+            }
+
+            // A page left open past that moment. A longer wait than a timer can hold needs none.
+            const wait = expiresAt - Date.now();
+            if (wait > 0 && wait < 2147483647) {
+                setTimeout(showPinned, wait + 500);
             }
 
             showPinned();
@@ -4640,6 +4800,7 @@ const digiUser = (function () {
         const noMachineElement = section.querySelector('[data-role="run-empty"]');
         const requirementsElement = section.querySelector('[data-role="run-requirements"]');
         const parametersElement = section.querySelector('[data-role="run-parameters"]');
+        const descriptionElement = section.querySelector('[data-role="run-description"]');
         const jsonElement = section.querySelector('[data-role="run-json"]');
         const fitList = section.querySelector('[data-role="run-fit"]');
         const reasonElement = section.querySelector('[data-role="run-reason"]');
@@ -4647,6 +4808,9 @@ const digiUser = (function () {
         const estimateElement = section.querySelector('[data-role="run-estimate"]');
         const trialButton = section.querySelector('[data-role="run-trial"]');
         const saveElement = section.querySelector('[data-role="run-save"]');
+        const exportButton = section.querySelector('[data-role="run-export"]');
+        const importButton = section.querySelector('[data-role="run-import"]');
+        const importInput = section.querySelector('[data-role="run-import-file"]');
         const setupNotice = section.querySelector('[data-role="run-setup"]');
         const setupsElement = section.querySelector('[data-role="setups"]');
         const setupsEmptyElement = section.querySelector('[data-role="setups-empty"]');
@@ -4842,7 +5006,7 @@ const digiUser = (function () {
             await readNames(packageInfos, jobs.map(function (job) { return job.PackageId; }),
                 '/user/nodes/packages', 'NodePackages', function (nodePackage) {
                     const manifest = nodePackage.Manifest || {};
-                    return { id: nodePackage.Id, name: { name: manifest.Name || 'Script', version: manifest.Version || '', sha256: nodePackage.Sha256 || '' } };
+                    return { id: nodePackage.Id, name: { name: manifest.Name || 'Script', displayName: manifest.DisplayName || '', version: manifest.Version || '', sha256: nodePackage.Sha256 || '' } };
                 });
 
             const tabCount = document.querySelector('[data-role="jobs-tab-count"]');
@@ -5041,7 +5205,8 @@ const digiUser = (function () {
 
                 const machineId = job.ClaimedNodeId || job.NodeId;
                 const machineName = machineId ? context.machineOf(machineId) : 'Any machine';
-                const packageName = (context.packageOf(job.PackageId) || {}).name || job.PackageId || 'Script';
+                const info = context.packageOf(job.PackageId) || {};
+                const packageName = nodeTitle(info.displayName || nodeTitles.get(`package:${info.name}`), info.name || job.PackageId || 'Script', info.version);
 
                 // A job waiting for its machine names it in the status already.
                 name.textContent = packageName;
@@ -5158,7 +5323,7 @@ const digiUser = (function () {
                 if (failed) {
                     trial.appendChild(paragraph(trialled.Status === 12 ? 'The trial was canceled before it finished.' : 'The trial did not succeed. Check what failed before running everything.', 'digi-node-warning'));
                     for (const step of (read.data.Steps || []).filter(function (item) { return (item.Failures || []).length > 0; })) {
-                        trial.append(paragraph(step.PackageName || step.StepId || 'Step'), createNodeFailureList(step));
+                        trial.append(paragraph(nodeStepTitle(trialled.Name, trialled.Version, step.StepId, step.PackageName)), createNodeFailureList(step));
                     }
                 }
 
@@ -5327,7 +5492,7 @@ const digiUser = (function () {
                 dot.setAttribute('data-run', String(workflow.Status));
 
                 const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
-                name.textContent = [workflow.Name || 'Workflow', workflow.Version].filter(Boolean).join(' ');
+                name.textContent = nodeWorkflowTitle(workflow.Name, workflow.Version);
                 state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow), formatAge(workflow.CreatedAt)].join(' \u00b7 ');
                 badge.textContent = nodeStartedByText(workflow);
                 badge.hidden = !badge.textContent;
@@ -5721,6 +5886,11 @@ const digiUser = (function () {
                 hideEstimate();
             }
 
+            if (descriptionElement) {
+                descriptionElement.textContent = (definition ? definition.Description : manifest.Description) || '';
+                descriptionElement.hidden = !descriptionElement.textContent;
+            }
+
             if (requirementsElement) {
                 requirementsElement.textContent = definition ? nodeWorkflowStepsText(definition) : nodeRequirementsText(manifest.Requirements);
                 requirementsElement.hidden = !requirementsElement.textContent;
@@ -5755,17 +5925,17 @@ const digiUser = (function () {
 
             rememberNodePlans(result.data);
             rememberNodePlans(definitionResult.data);
+            rememberNodeTitles(definitionResult.data, result.data);
 
-            const label = function (name, version) { return `${name}${version ? ` ${version}` : ''}`; };
             const trials = (definitionResult.data && definitionResult.data.TrialWorkflows) || [];
             trialElementCount = (definitionResult.data && definitionResult.data.TrialElementCount) || null;
             const workflows = ((definitionResult.data && definitionResult.data.NodeWorkflows) || []).map(function (definition) {
                 const key = `${definition.Name}@${definition.Version}`;
-                return { value: `workflow:${key}`, label: label(definition.Name || 'Workflow', definition.Version), definition: definition, trial: trials.indexOf(key) !== -1 };
+                return { value: `workflow:${key}`, label: nodeWorkflowTitle(definition.Name, definition.Version), definition: definition, trial: trials.indexOf(key) !== -1 };
             });
             const scripts = (result.data.NodePackages || []).map(function (nodePackage) {
                 const manifest = nodePackage.Manifest || {};
-                return { value: nodePackage.Id || '', label: label(manifest.Name || 'Script', manifest.Version), nodePackage: nodePackage };
+                return { value: nodePackage.Id || '', label: nodeTitle(manifest.DisplayName, manifest.Name || 'Script', manifest.Version), nodePackage: nodePackage };
             });
             choices = workflows.concat(scripts);
 
@@ -5789,6 +5959,10 @@ const digiUser = (function () {
             showScript();
             showSetups();
             openLinkedRun();
+            // Rows drawn before the names arrived are drawn again.
+            if (runsSignature !== null) {
+                poll.refresh();
+            }
             // The list may have arrived before the definitions.
             if (listElement) {
                 listElement.querySelectorAll('.digi-node-map-link').forEach(showMapLink);
@@ -5913,7 +6087,7 @@ const digiUser = (function () {
                 }
             });
             formElement.addEventListener('change', function (event) {
-                if (event.target !== scriptSelect && !event.target.closest('.digi-node-setup-save')) {
+                if (event.target !== scriptSelect && event.target.type !== 'file' && !event.target.closest('.digi-node-setup-save')) {
                     changed();
                 }
             });
@@ -6076,12 +6250,13 @@ const digiUser = (function () {
         }
 
         // What the form was filled from, above it, with what needs a look; nothing without a heading.
-        function showFormNotice(text_Heading, lines) {
+        function showFormNotice(text_Heading, lines, isError) {
             if (!setupNotice) {
                 return;
             }
 
             setupNotice.textContent = '';
+            setupNotice.classList.toggle('text-danger', !!isError);
             setupNotice.hidden = !text_Heading;
             if (!text_Heading) {
                 return;
@@ -6186,6 +6361,161 @@ const digiUser = (function () {
             }
 
             return unused;
+        }
+
+        // What a settings file says it is; a later shape of the file gets a higher version.
+        const settingsFormat = 'digi-node-run-settings';
+        const settingsFormatVersion = 1;
+
+        // The name and version a choice of the form is known by outside this account.
+        function choiceIdentity(choice) {
+            const source = choice.definition || (choice.nodePackage || {}).Manifest || {};
+            return { kind: choice.definition ? 'workflow' : 'script', name: source.Name || '', version: source.Version || '' };
+        }
+
+        // Saves the values of the form as a file. A form with a mistake is not exported: the file would
+        // silently lack the value.
+        function exportSettings() {
+            const content = formContent();
+            if (!content) {
+                showMessage('There is nothing to export yet.', true);
+                return;
+            }
+
+            if (content.errors.length > 0) {
+                showMessage(['The settings were not exported:'].concat(content.errors), true);
+                return;
+            }
+
+            const identity = choiceIdentity(content.choice);
+            const settings = {
+                format: settingsFormat,
+                formatVersion: settingsFormatVersion,
+                kind: identity.kind,
+                name: identity.name,
+                version: identity.version,
+                target: content.target === 1 ? content.nodeId : 'OwnNodes',
+                parameters: JSON.parse(content.json)
+            };
+
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }));
+            link.download = `${identity.name}-${identity.version}-settings.json`.replace(/[^A-Za-z0-9._-]+/g, '_');
+            link.click();
+            window.setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+        }
+
+        function importFailed(fileName, reason) {
+            showFormNotice(`\u201c${fileName}\u201d was not imported. ${reason} The form is unchanged.`, [], true);
+        }
+
+        // Fills the form from a file, and says every value that did not arrive as the file has it.
+        async function importSettings(file) {
+            showMessage('');
+            if (choices === null) {
+                importFailed(file.name, 'The scripts are not loaded yet.');
+                return;
+            }
+
+            // A settings file is a few hundred bytes; this only keeps a wrong file out of the memory.
+            if (file.size > 1024 * 1024) {
+                importFailed(file.name, 'It is too large to be a settings file.');
+                return;
+            }
+
+            let settings = null;
+            try {
+                settings = JSON.parse(await file.text());
+            } catch (error) {
+                importFailed(file.name, 'It cannot be read as JSON.');
+                return;
+            }
+
+            const isObject = function (value) { return !!value && typeof value === 'object' && !Array.isArray(value); };
+            if (!isObject(settings) || settings.format !== settingsFormat || !isObject(settings.parameters)) {
+                importFailed(file.name, 'It is not a settings file of DiGi Node.');
+                return;
+            }
+
+            if (settings.formatVersion !== settingsFormatVersion) {
+                importFailed(file.name, 'It was made by another version of this page, which this one cannot read.');
+                return;
+            }
+
+            const offered = choices.filter(function (choice) {
+                const identity = choiceIdentity(choice);
+                return identity.kind === settings.kind && identity.name === settings.name;
+            });
+            const exact = offered.find(function (choice) { return choiceIdentity(choice).version === settings.version; });
+            const choice = exact || offered[0];
+            if (!choice) {
+                importFailed(file.name, `The ${settings.kind === 'script' ? 'script' : 'workflow'} \u201c${settings.name}\u201d is not offered to your account.`);
+                return;
+            }
+
+            const problems = [];
+            if (!exact) {
+                problems.push(`It was made with version ${settings.version}, which is not offered; version ${choiceIdentity(choice).version} is used.`);
+            }
+
+            const target = settings.target || 'OwnNodes';
+            const hasMachine = target === 'OwnNodes' || ownOverviews().some(function (overview) { return (overview.Node || {}).Id === target; });
+            preferredMachine = hasMachine ? target : 'OwnNodes';
+            if (!hasMachine) {
+                problems.push('The machine of the file is not one of yours; \u201cAny of my machines\u201d is chosen.');
+            }
+
+            fillRunForm(choice.value, JSON.stringify(settings.parameters), false);
+
+            // Each value is read back from its field, so one the field changed or dropped is found too.
+            if (controls !== null) {
+                const byName = new Map(controls.map(function (control) { return [control.name, control]; }));
+                for (const [name, value] of Object.entries(settings.parameters)) {
+                    const control = byName.get(name);
+                    if (!control) {
+                        problems.push(`\u201c${name}\u201d was left out: this ${settings.kind} has no such setting.`);
+                        continue;
+                    }
+
+                    const answer = control.read();
+                    const label = control.element.getAttribute('data-label');
+                    if (answer.error) {
+                        // The control's own message names its field.
+                        problems.push(answer.error);
+                    } else if (JSON.stringify(answer.value) !== JSON.stringify(value)) {
+                        problems.push(`${label}: the value ${JSON.stringify(value)} of the file could not be set.`);
+                    }
+                }
+
+                for (const control of controls) {
+                    if (!Object.prototype.hasOwnProperty.call(settings.parameters, control.name) && control.read().error) {
+                        problems.push(`${control.element.getAttribute('data-label')}: the file has no value for it.`);
+                    }
+                }
+            }
+
+            openedSetup = null;
+            showFormNotice(problems.length === 0
+                ? `Imported from \u201c${file.name}\u201d. Check it, then run.`
+                : `Imported from \u201c${file.name}\u201d, but not everything could be loaded. Check these before you run:`,
+                problems, problems.length > 0);
+            updateRun();
+        }
+
+        if (exportButton) {
+            exportButton.addEventListener('click', exportSettings);
+        }
+
+        if (importButton && importInput) {
+            importButton.addEventListener('click', function () { importInput.click(); });
+            importInput.addEventListener('change', async function () {
+                const file = importInput.files[0];
+                // Cleared, so choosing the same file again is a change too.
+                importInput.value = '';
+                if (file) {
+                    await importSettings(file);
+                }
+            });
         }
 
         function createSetupRow() {
@@ -6314,7 +6644,10 @@ const digiUser = (function () {
                 row.setAttribute('data-setup-id', setup.Id);
                 name.textContent = setup.Name;
                 const machine = setup.Target === 1 ? context.machineOf(setup.NodeId) : 'Any of my machines';
-                state.textContent = `${setup.WorkflowName || setup.PackageName} ${setup.Version} \u00b7 ${machine}`;
+                const title = setup.WorkflowName
+                    ? nodeWorkflowTitle(setup.WorkflowName, setup.Version)
+                    : nodeTitle(nodeTitles.get(`package:${setup.PackageName}`), setup.PackageName, setup.Version);
+                state.textContent = `${title} \u00b7 ${machine}`;
 
                 if (item.LastRunAt) {
                     const result = nodeWorkflowStatusTexts[item.LastWorkflowStatus] || nodeJobStatusTexts[item.LastJobStatus] || '';
@@ -6621,13 +6954,15 @@ const digiUser = (function () {
     /**
      * Wires the Activity section of the Nodes tab: every event the server still keeps (90 days by
      * default), newest first, filterable by machine, job and category - the filtering is the
-     * server's - each with who did it and what can be done about it. The newest page is polled;
+     * server's - and by period (today, 24 hours by default, one week, all), which the page cuts
+     * itself; each with who did it and what can be done about it. The newest page is polled;
      * "Show older" adds the page before it. Also the notification settings dialog.
      *
      * Expected hooks inside sectionId: [data-role="list"], [data-role="empty"], [data-role="status"],
      * [data-role="filter-node"] (select), [data-role="filter-job"] (input), [data-role="filter-category"]
-     * (select), [data-role="older"] (button), [data-role="message"] (the outcome of an action) and the
-     * hooks of setupNodeNotifications.
+     * (select), [data-role="filter-period"] (select), [data-role="period-note"], [data-role="older"]
+     * (button), [data-role="message"] (the outcome of an action) and the hooks of
+     * setupNodeNotifications.
      *
      * @param {string} sectionId - The id of the element holding the activity section.
      */
@@ -6642,6 +6977,10 @@ const digiUser = (function () {
         const nodeFilter = section.querySelector('[data-role="filter-node"]');
         const jobFilter = section.querySelector('[data-role="filter-job"]');
         const categoryFilter = section.querySelector('[data-role="filter-category"]');
+        const readFilter = section.querySelector('[data-role="filter-read"]');
+        const periodFilter = section.querySelector('[data-role="filter-period"]');
+        const periodNote = section.querySelector('[data-role="period-note"]');
+        const readAllButton = section.querySelector('[data-role="read-all"]');
         const olderButton = section.querySelector('[data-role="older"]');
         const messageElement = section.querySelector('[data-role="message"]');
 
@@ -6654,6 +6993,35 @@ const digiUser = (function () {
 
         const rows = listElement ? createNodeRows(listElement, createEventRow) : null;
         const poll = createNodePoll(section, 30 * 1000, load);
+
+        // The period stays as this browser last had it, as it does in the tray program.
+        const periodKey = 'digi-node-activity-period';
+        if (periodFilter) {
+            let kept = null;
+            try {
+                kept = window.localStorage.getItem(periodKey);
+            } catch {
+                // A browser that keeps nothing for the site starts with 24 hours each time.
+            }
+
+            if (Array.from(periodFilter.options).some(function (option) { return option.value === kept; })) {
+                periodFilter.value = kept;
+            }
+        }
+
+        // The time before which events are not shown, or null for every one the server keeps.
+        function periodStart() {
+            switch (periodFilter ? periodFilter.value : 'all') {
+                case 'today':
+                    return new Date().setHours(0, 0, 0, 0);
+                case 'day':
+                    return Date.now() - 24 * 60 * 60 * 1000;
+                case 'week':
+                    return Date.now() - 7 * 24 * 60 * 60 * 1000;
+                default:
+                    return null;
+            }
+        }
 
         // The events on screen by id, read under the filters of shownFilters; olderCursor asks for the
         // page before the oldest of them.
@@ -6688,6 +7056,10 @@ const digiUser = (function () {
                 parameters.push(`category=${encodeURIComponent(categoryFilter.value)}`);
             }
 
+            if (readFilter && readFilter.value) {
+                parameters.push(`isRead=${readFilter.value}`);
+            }
+
             return parameters.join('&');
         }
 
@@ -6696,7 +7068,13 @@ const digiUser = (function () {
                 return;
             }
 
-            const events = Array.from(shown.values()).sort(function (first, second) {
+            // The server filters by read state; an event marked since its page was read is dropped here.
+            const isRead = readFilter && readFilter.value ? readFilter.value === 'true' : null;
+            const start = periodStart();
+            const isBefore = function (event) { return start !== null && (Date.parse(event.CreatedAt) || 0) < start; };
+            const events = Array.from(shown.values()).filter(function (event) {
+                return (isRead === null || !!event.ReadAt === isRead) && !isBefore(event);
+            }).sort(function (first, second) {
                 return (Date.parse(second.CreatedAt) || 0) - (Date.parse(first.CreatedAt) || 0);
             });
 
@@ -6704,12 +7082,24 @@ const digiUser = (function () {
                 rows.show(events, function (event) { return event.Id || ''; });
             }
 
+            // The pages run from the newest event to the oldest, so once one is before the period no older
+            // page can add to the list.
+            const isCut = Array.from(shown.values()).some(isBefore);
+
             if (emptyElement) {
+                const nothing = isRead === null ? 'Nothing' : isRead ? 'No read messages' : 'Nothing unread';
+                const span = start === null ? '' : { today: ' today', day: ' in the last 24 hours', week: ' in the last week' }[periodFilter.value];
                 emptyElement.hidden = events.length > 0;
+                emptyElement.textContent = start === null && isRead === null ? 'Nothing has happened yet.' : `${nothing}${span}.`;
+            }
+
+            // The unread count of the bell takes no notice of the period, so the list says that it holds more.
+            if (periodNote) {
+                periodNote.hidden = !isCut;
             }
 
             if (olderButton) {
-                olderButton.hidden = !olderCursor;
+                olderButton.hidden = !olderCursor || isCut;
             }
         }
 
@@ -6834,6 +7224,55 @@ const digiUser = (function () {
             categoryFilter.addEventListener('change', filterChanged);
         }
 
+        if (readFilter) {
+            readFilter.addEventListener('change', filterChanged);
+        }
+
+        // The period narrows what is already read, so nothing is asked of the server again.
+        if (periodFilter) {
+            periodFilter.addEventListener('change', function () {
+                try {
+                    window.localStorage.setItem(periodKey, periodFilter.value);
+                } catch {
+                    // Nothing is kept; the list is narrowed all the same.
+                }
+
+                say('');
+                render();
+            });
+        }
+
+        if (readAllButton) {
+            readAllButton.addEventListener('click', async function () {
+                readAllButton.disabled = true;
+                say('');
+
+                // Up to the newest event the server holds now, whatever the filters show: its own time, so a
+                // wrong clock of this computer marks neither more nor less.
+                const newest = await fetchNodeJson(`${baseUrl()}/user/nodes/events?take=1`);
+                const event_Newest = newest.ok && newest.data ? (newest.data.NodeEvents || [])[0] : null;
+                const result = event_Newest
+                    ? await postNodeJson(`${baseUrl()}/user/nodes/events/read`, { UpTo: event_Newest.CreatedAt })
+                    : newest;
+                readAllButton.disabled = false;
+                if (!result.ok) {
+                    say('The messages could not be marked as read. Try again.', true);
+                    return;
+                }
+
+                const readAt = new Date().toISOString();
+                for (const event of shown.values()) {
+                    event.ReadAt = event.ReadAt || readAt;
+                }
+
+                olderRead = false;
+                render();
+                say(event_Newest ? 'All messages are marked as read.' : '');
+                document.dispatchEvent(new CustomEvent('digi:events-read'));
+                await poll.refresh();
+            });
+        }
+
         function rerunRefusalText(status) {
             return status === 404 ? 'This job or its script no longer exists.'
                 : status === 409 ? 'This job cannot be run again, or its script is disabled.'
@@ -6946,14 +7385,13 @@ const digiUser = (function () {
         poll.start();
     }
 
-    // What a row of the bell is about, by the server's NodeEventSeverity: the bell counts these three.
-    const nodeBellTexts = { 3: 'Warning', 4: 'Decision', 5: 'Security' };
+    // What a row of the bell is about, by the server's NodeEventSeverity.
+    const nodeBellTexts = { 1: 'Activity', 2: 'Notice', 3: 'Warning', 4: 'Decision', 5: 'Security' };
 
     /**
-     * Wires the bell of the site header (10 §2.5, D62): the count of unread warnings, decisions and
-     * security events, a short list of them loaded when it is opened, and the same count on the
-     * "Nodes" tab of the settings. It polls every 60 seconds while the visitor is signed in and the
-     * page is visible.
+     * Wires the bell of the site header (10 §2.5, D62, D166): the count of unread events, a short
+     * list of them loaded when it is opened, and the same count on the "Nodes" tab of the settings.
+     * It polls every 60 seconds while the visitor is signed in and the page is visible.
      *
      * The server says whether the bell is wanted at all: on poll: false the page asks once and shows
      * no bell.
@@ -7098,7 +7536,7 @@ const digiUser = (function () {
             link.setAttribute('data-severity', String(event.Severity));
 
             const meta = createNodeElement('span', 'digi-node-bell-meta');
-            meta.textContent = `${nodeBellTexts[event.Severity]} \u00b7 ${formatAge(event.CreatedAt)}`;
+            meta.textContent = `${nodeBellTexts[event.Severity] || 'Activity'} \u00b7 ${formatAge(event.CreatedAt)}`;
             const text = createNodeElement('span');
             text.textContent = event.Text || '';
             link.append(meta, text);
@@ -7147,9 +7585,9 @@ const digiUser = (function () {
                 return;
             }
 
-            // What the server counts: unread, a warning or more, and a decision only while it is open.
+            // What the server counts: the unread events.
             const events = ((result.data && result.data.NodeEvents) || [])
-                .filter(function (event) { return !event.ReadAt && nodeBellTexts[event.Severity] && !(event.Severity === 4 && event.ResolvedAt); })
+                .filter(function (event) { return !event.ReadAt; })
                 .slice(0, 10);
             for (const event of events) {
                 listElement.appendChild(row(event));

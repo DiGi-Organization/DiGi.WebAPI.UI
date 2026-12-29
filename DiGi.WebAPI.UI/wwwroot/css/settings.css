@@ -829,6 +829,30 @@
 }
 
 /* --- Forms and filters of the Nodes tab --- */
+/* The five filters of the Activity tab share one row on a computer, three to a row on a middle window, two on a narrow one,
+   one column on a phone. */
+.digi-node-activity-filters {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 601px) {
+    .digi-node-activity-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 861px) {
+    .digi-node-activity-filters {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1101px) {
+    .digi-node-activity-filters {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+}
+
 .settings-field-label textarea {
     display: block;
     width: 100%;
@@ -1124,6 +1148,64 @@
     margin-bottom: 0.75rem;
 }
 
+/* Export and import of the values of the run form. */
+.digi-node-run-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+/* A name with the "?" after it. The row, not the "?", places the text, so it never leaves the field's width. */
+.digi-node-label-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.digi-node-help-button {
+    display: inline-flex;
+    padding: 0.1rem;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-muted, #666);
+    cursor: help;
+}
+
+.digi-node-help-button svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+.digi-node-help-text {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 0.35rem);
+    z-index: 1000;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(22rem, 100%);
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: rgba(51, 51, 51, 0.95);
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 500;
+    line-height: 1.4;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.2s ease-in-out;
+}
+
+.digi-node-help-button:hover + .digi-node-help-text,
+.digi-node-help-button:focus-visible + .digi-node-help-text,
+.digi-node-help-open .digi-node-help-text {
+    visibility: visible;
+    opacity: 1;
+}
+
 .digi-node-parameter-marked {
     padding-left: 0.5rem;
     border-left: 3px solid #b45309;
@@ -1259,6 +1341,14 @@
 
 .digi-node-workflow-output a.gis-button {
     text-decoration: none;
+}
+
+/* A link has no disabled state of its own: without its address it looks like the disabled button beside it. */
+.settings-panel a.gis-button-secondary[aria-disabled="true"] {
+    background-color: var(--bg-card, #ffffff);
+    border-color: var(--border-color-light, #e0e0e0);
+    color: var(--text-gray-light, #999);
+    cursor: not-allowed;
 }
 
 .digi-node-job-result .json-tree {
@@ -1476,8 +1566,11 @@
     }
 }
 
-/* --- The unread count on the Nodes tab, filled by the header's bell --- */
-.digi-node-tab-count {
+/* --- The counts on the tabs of the Nodes page --- */
+/* One shape for both: the unread count in red, filled by the header's bell, and the running or waiting jobs in blue,
+   which are information and not a warning. */
+.digi-node-tab-count,
+.digi-node-tab-active {
     display: inline-block;
     min-width: 1.25rem;
     margin-left: 0.4rem;
@@ -1491,7 +1584,12 @@
     text-align: center;
 }
 
-.digi-node-tab-count[hidden] {
+.digi-node-tab-active {
+    background: var(--primary-color, #0078d4);
+}
+
+.digi-node-tab-count[hidden],
+.digi-node-tab-active[hidden] {
     display: none;
 }
 
@@ -1752,20 +1850,6 @@
 .digi-node-tab:focus-visible {
     outline: 2px solid var(--primary-color, #0078d4);
     outline-offset: 1px;
-}
-
-/* Running or waiting jobs: information, so not the red of the unread count. */
-.digi-node-tab-active {
-    min-width: 1.25rem;
-    margin-left: 0.4rem;
-    padding: 0 0.35rem;
-    border-radius: 999px;
-    background: var(--primary-color, #0078d4);
-    box-sizing: border-box;
-    color: #fff;
-    font-size: 0.75rem;
-    line-height: 1.25rem;
-    text-align: center;
 }
 
 .digi-node-work {
