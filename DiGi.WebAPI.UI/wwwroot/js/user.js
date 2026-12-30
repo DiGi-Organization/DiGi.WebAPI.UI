@@ -4898,6 +4898,8 @@ const digiUser = (function () {
 
             fact('Reason', nodeReasonText(workflow));
             fact('Failed parts', workflow.FailedCount > 0 ? workflow.FailedCount.toLocaleString() : '');
+            // A count only the job reports know: null is not shown, because then nothing says how many (DiGi-Organization/DiGi.Node#59).
+            fact('Results missing', workflow.WithoutResultCount > 0 ? workflow.WithoutResultCount.toLocaleString() : '');
             fact('Created', formatDateTime(workflow.CreatedAt));
             fact('Finished', workflow.FinishedAt ? formatDateTime(workflow.FinishedAt) : '');
             fact('Ran for', workflow.FinishedAt ? formatDuration(Date.parse(workflow.FinishedAt) - Date.parse(workflow.CreatedAt || '')) : '');
@@ -5105,7 +5107,7 @@ const digiUser = (function () {
         }
 
         async function refresh(workflow, details) {
-            const signature = `${workflow.Status}|${workflow.EndedStepCount}|${workflow.FailedCount}|${workflow.FinishedAt}`;
+            const signature = `${workflow.Status}|${workflow.EndedStepCount}|${workflow.FailedCount}|${workflow.WithoutResultCount}|${workflow.FinishedAt}`;
             if (details) {
                 loaded = signature;
                 read = { details: details, text: JSON.stringify(details) };
