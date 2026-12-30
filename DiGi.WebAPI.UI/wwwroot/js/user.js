@@ -3927,6 +3927,60 @@ const digiUser = (function () {
         return [missing, time, size, data, basis].filter(Boolean);
     }
 
+    /**
+     * What stands in the way of a run for "Any of my machines" taking all of them now (DiGi.Node#62): machines too new
+     * for a run that does not name them, a plan that limits the machines, or none free. Empty when nothing does.
+     * @param {Object} estimate - A NodeRunEstimate; its Targets carry the server's NodeRunTargetState.
+     * @returns {string[]} The warnings.
+     */
+    function nodeTargetWarnings(estimate) {
+        // A machine below a minimum or not allowed (7, 8) is told by the fit list under the picker.
+        const targets = (estimate.Targets || []).filter(function (target) { return target.State >= 1 && target.State <= 6; });
+        if (targets.length === 0) {
+            return [];
+        }
+
+        const inState = function (state) { return targets.filter(function (target) { return target.State === state; }); };
+        const names = function (items) {
+            const texts = items.map(function (item) { return item.text; });
+            return texts.length > 1 ? `${texts.slice(0, -1).join(', ')} and ${texts[texts.length - 1]}` : texts.join('');
+        };
+        const time = function (value) {
+            return new Date(value).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        };
+
+        const ready = inState(1);
+        const over = inState(2);
+        const fresh = inState(4).sort(function (first, second) { return Date.parse(first.ReadyFrom) - Date.parse(second.ReadyFrom); });
+        const limit = estimate.MachineLimit;
+        const limitText = `Your plan lets ${limit} ${limit === 1 ? 'machine' : 'machines'} run this at once`;
+        const warnings = [];
+
+        if (over.length > 0) {
+            warnings.push(ready.length > 0 ? `${limitText}; ${ready.length + over.length} are ready.` : `${limitText}, and no place is free now. The run will wait.`);
+        } else if (ready.length === 0) {
+            if (fresh.length > 0) {
+                warnings.push(`No machine can take this run yet. ${fresh[0].Name || 'A new machine'} can from ${time(fresh[0].ReadyFrom)}. The run will wait, or choose a machine by name to start now.`);
+            } else {
+                const counts = [[inState(3).length, 'busy'], [inState(5).length, 'offline or paused'], [inState(6).length, 'marked as disputed']]
+                    .filter(function (item) { return item[0] > 0; })
+                    .map(function (item) { return `${item[0]} ${item[1]}`; });
+                warnings.push(`No machine is free now: ${counts.join(', ')}. The run will wait.`);
+            }
+        }
+
+        if (ready.length > 0 && fresh.length > 0) {
+            const isSameTime = fresh.every(function (target) { return time(target.ReadyFrom) === time(fresh[0].ReadyFrom); });
+            const later = names(fresh.map(function (target) {
+                return { text: isSameTime ? (target.Name || 'a new machine') : `${target.Name || 'a new machine'} (from ${time(target.ReadyFrom)})` };
+            }));
+            const join = `${later} ${fresh.length === 1 ? 'joins' : 'join'}${isSameTime ? ` from ${time(fresh[0].ReadyFrom)}` : ' later'} and ${fresh.length === 1 ? 'takes' : 'take'} the remaining work.`;
+            warnings.push(`${ready.length + over.length} of your ${targets.length} machines can start now. ${join}`);
+        }
+
+        return warnings;
+    }
+
     // "1 h 40 min \u2013 2 h 30 min, took 2 h 5 min" of a run that stored an estimate; empty without one.
     function nodeEstimateOutcomeText(estimate, started, finished) {
         const range = nodeEstimateRangeText(estimate);
@@ -6274,7 +6328,21 @@ const digiUser = (function () {
                 return;
             }
 
+            // Only "Any of my machines" (OwnNodes, 2) chooses among machines.
+            const warnings = content.target === 2 ? nodeTargetWarnings(result.data) : [];
+            for (const text of warnings) {
+                const paragraph = document.createElement('p');
+                paragraph.className = 'digi-node-warning';
+                paragraph.textContent = text;
+                estimateElement.appendChild(paragraph);
+            }
+
             for (const text of nodeEstimateLines(result.data, !!content.choice.trial)) {
+                // The warning above already says why no machine is counted.
+                if (warnings.length > 0 && text === 'No machine is free for it now.') {
+                    continue;
+                }
+
                 const paragraph = document.createElement('p');
                 paragraph.textContent = text;
                 estimateElement.appendChild(paragraph);
@@ -6314,6 +6382,8 @@ const digiUser = (function () {
             // Rebuilt only on a change, so an open list is not reset by every round.
             if (signature !== machineSignature || machineSelect.options.length === 0) {
                 machineSignature = signature;
+                // What the machines can take now changed with them, so the estimate is asked for again.
+                estimateSignature = '';
                 machineSelect.textContent = '';
 
                 const preferred = choices.find(function (choice) { return choice.isDefault; });
