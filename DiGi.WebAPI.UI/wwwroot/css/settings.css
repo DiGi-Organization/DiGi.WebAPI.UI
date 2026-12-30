@@ -1822,7 +1822,7 @@
         flex-basis: 100%;
     }
 
-    /* A long button ("Run the missing ones again") wraps under the name instead of squeezing it. */
+    /* A long button wraps under the name instead of squeezing it. */
     .digi-node-job-head {
         flex-wrap: wrap;
         justify-content: flex-end;
@@ -2178,7 +2178,78 @@
         flex: 1 1 0;
     }
 
+    /* Save, Try and Run share one line; the name of a setup takes a line of its own. */
+    .digi-node-panel .settings-actions .gis-button {
+        min-width: 0;
+        min-height: 2.75rem;
+    }
+
     .digi-node-run-save {
+        flex: 1 1 0;
+    }
+
+    .digi-node-run-save .digi-node-setup-save > .gis-button {
+        width: 100%;
+    }
+
+    /* The name of a setup has the whole line, Cancel and Save share the next one. */
+    .digi-node-panel .digi-node-setup-name > .settings-field-label {
         flex: 1 1 100%;
+    }
+
+    .digi-node-panel .digi-node-setup-name > .gis-button {
+        flex: 1 1 0;
+    }
+
+    /* "Always allow these scripts on this machine" wraps instead of leaving its card. */
+    .digi-node-panel .digi-node-request-actions .gis-button {
+        max-width: 100%;
+        white-space: normal;
+    }
+
+    /* The menu of a machine ends at the edge of its row: under its own button it would leave the screen. */
+    .digi-node-panel .digi-node-row .digi-node-row-actions {
+        position: relative;
+    }
+
+    .digi-node-panel .digi-node-row details.digi-node-menu {
+        position: static;
+    }
+
+    /* A run reads as a machine does: dot, name and icons on the first line, the badge and the state under them. */
+    .digi-node-panel #jobs .digi-node-job-head {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 0 0.5rem;
+    }
+
+    .digi-node-panel #jobs .digi-node-job-title {
+        display: contents;
+    }
+
+    .digi-node-panel #jobs .digi-node-job-head > .digi-node-dot {
+        grid-column: 1;
+        grid-row: 1;
+        align-self: center;
+        margin-top: 0;
+    }
+
+    .digi-node-panel #jobs .digi-node-job-title > .digi-node-name {
+        grid-column: 2;
+        grid-row: 1;
+        overflow-wrap: anywhere;
+    }
+
+    .digi-node-panel #jobs .digi-node-job-head > .digi-node-row-actions {
+        grid-column: 3;
+        grid-row: 1;
+        gap: 0;
+    }
+
+    .digi-node-panel #jobs .digi-node-job-title > .digi-node-badge,
+    .digi-node-panel #jobs .digi-node-job-title > .digi-node-job-state {
+        grid-column: 2 / -1;
+        justify-self: start;
     }
 }
