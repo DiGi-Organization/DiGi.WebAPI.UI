@@ -1703,6 +1703,7 @@ const digiUser = (function () {
 
             rememberNodePlans(packages && packages.data);
             rememberNodePlans(definitions && definitions.data);
+            rememberNodeTitles(definitions && definitions.data, packages && packages.data);
             const definition = ((definitions && definitions.data && definitions.data.NodeWorkflows) || [])
                 .find(function (item) { return item.Name === request.Name && item.Version === request.Version; });
             let packageNames = ((definition && definition.Steps) || []).map(function (step) { return step.PackageName; });
@@ -1711,7 +1712,7 @@ const digiUser = (function () {
             if (kind === 'job') {
                 const nodePackage = ((packages.data && packages.data.NodePackages) || []).find(function (item) { return item.Id === request.PackageId; });
                 const manifest = (nodePackage && nodePackage.Manifest) || {};
-                script = nodePackage ? { name: [manifest.Name, manifest.Version].filter(Boolean).join(' '), trust: manifest.Trust } : null;
+                script = nodePackage ? { name: nodeTitle(manifest.DisplayName, manifest.Name, manifest.Version), trust: manifest.Trust } : null;
                 packageNames = [manifest.Name];
 
                 // The marks are the server's verdicts (NodeFit).
@@ -1745,7 +1746,7 @@ const digiUser = (function () {
             machineSelect.replaceChildren(...options);
             machineSelect.value = request.Target === 1 ? request.NodeId : '';
 
-            const scriptName = kind === 'workflow' ? [request.Name, request.Version].filter(Boolean).join(' ') : (script && script.name) || 'a script';
+            const scriptName = kind === 'workflow' ? nodeWorkflowTitle(request.Name, request.Version) : (script && script.name) || 'a script';
             title.textContent = `${nodeAiModelName(request)} wants to ${request.IsTrial ? 'try' : 'run'} '${scriptName}'`;
             // A rule covers signed DiGi scripts only (19 §2); a workflow of DiGi's definitions is made of them.
             alwaysButton.hidden = kind === 'job' && !(script && script.trust === 1);
@@ -2005,7 +2006,7 @@ const digiUser = (function () {
             const item = createNodeElement('li', 'gis-token-item');
             const text = document.createElement('span');
             const what = document.createElement('strong');
-            const script = rule.PackageName ? `${rule.PackageName}${rule.PackageTrust === 1 ? '' : ' (not signed by DiGi)'}` : 'any script';
+            const script = rule.PackageName ? `${nodeTitles.get(`package:${rule.PackageName}`) || rule.PackageName}${rule.PackageTrust === 1 ? '' : ' (not signed by DiGi)'}` : 'any script';
             const machine = rule.NodeId ? machineNames.get(rule.NodeId) || 'a removed machine' : 'any of the machines';
             what.textContent = `${nodeAiAnswerTexts[rule.Permission] || 'Deny'}: ${nodeAiRuleActionTexts[rule.Action] || 'Unknown'} \u00b7 ${script} \u00b7 ${machine}`;
             const origin = createNodeElement('span', 'gis-token-detail');
@@ -2189,11 +2190,15 @@ const digiUser = (function () {
         }
 
         async function load() {
-            const [result, settingResult, nodeResult] = await Promise.all([
+            // The lists of scripts and workflows name what a rule covers; without them the rules show the plain names.
+            const [result, settingResult, nodeResult, packageResult, definitionResult] = await Promise.all([
                 fetchNodeJson(`${baseUrl()}/user/nodes/ai/permissions`),
                 fetchNodeJson(`${baseUrl()}/user/nodes/settings`),
-                fetchNodeJson(`${baseUrl()}/user/nodes`)
+                fetchNodeJson(`${baseUrl()}/user/nodes`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/packages`),
+                fetchNodeJson(`${baseUrl()}/user/nodes/workflows/definitions`)
             ]);
+            rememberNodeTitles(definitionResult.data, packageResult.data);
 
             if (!result.ok || !result.data) {
                 bodyElement.hidden = true;
@@ -4572,7 +4577,7 @@ const digiUser = (function () {
             const isProgress = job.Status > 10 && job.ProgressTotal > 0 && Number.isFinite(job.ProgressCurrent);
 
             if (isFull) {
-                fact('Script', nodePackage ? `${nodePackage.name}${nodePackage.version ? ` ${nodePackage.version}` : ''}` : job.PackageId);
+                fact('Script', nodePackage ? nodeTitle(nodePackage.displayName || nodeTitles.get(`package:${nodePackage.name}`), nodePackage.name, nodePackage.version) : job.PackageId);
                 fact('Script hash', nodePackage ? nodePackage.sha256 : '');
             }
 
