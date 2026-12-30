@@ -5227,6 +5227,7 @@ const digiUser = (function () {
         const formElement = section.querySelector('[data-role="run-form"]');
         const noMachineElement = section.querySelector('[data-role="run-empty"]');
         const requirementsElement = section.querySelector('[data-role="run-requirements"]');
+        const requiredNoteElement = section.querySelector('[data-role="run-required"]');
         const parametersElement = section.querySelector('[data-role="run-parameters"]');
         const descriptionElement = section.querySelector('[data-role="run-description"]');
         const jsonElement = section.querySelector('[data-role="run-json"]');
@@ -6373,6 +6374,10 @@ const digiUser = (function () {
             const definition = (selectedChoice() || {}).definition || null;
             const fields = nodeParameterFields(definition ? definition.ParametersJson : manifest.ParametersJson);
             controls = fields === null ? null : fields.map(createNodeParameterControl);
+
+            if (requiredNoteElement) {
+                requiredNoteElement.hidden = !(fields || []).some(function (field) { return field.required && field.kind !== 'boolean'; });
+            }
 
             if (parametersElement) {
                 parametersElement.textContent = '';

@@ -1119,6 +1119,13 @@
     margin-top: 0.5rem;
 }
 
+/* The footnote of the "*" after the names of required parameters, close under the last one. */
+.digi-node-required-note {
+    margin: -0.5rem 0 1rem;
+    font-size: 0.75rem;
+    color: var(--text-muted, #666);
+}
+
 .digi-node-check {
     display: flex;
     align-items: center;
