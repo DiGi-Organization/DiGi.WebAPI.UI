@@ -1255,6 +1255,12 @@
     gap: 0.35rem;
 }
 
+/* Centres the "?" on the capitals of its name: an inline wrapper would set it on the baseline, too high. */
+.digi-node-help {
+    display: inline-flex;
+    margin-top: 0.1rem;
+}
+
 .digi-node-help-button {
     display: inline-flex;
     padding: 0.1rem;
