@@ -1380,6 +1380,16 @@
     overflow-wrap: anywhere;
 }
 
+/* Opened under a row of the job list it is the panel a machine's details are; the Details dialog is plain. */
+#jobs .digi-node-job > .digi-node-job-details {
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: var(--bg-table-zebra, #f8f9fa);
+    border: 1px solid var(--border-color-light, #e0e0e0);
+    border-radius: 4px;
+    font-size: 0.9rem;
+}
+
 .digi-node-job-block {
     margin-top: 1rem;
     padding-top: 1rem;
@@ -2030,6 +2040,13 @@
 
 .digi-node-panel #jobs .digi-node-job > :not(.digi-node-job-head) {
     margin-left: 1.3rem;
+}
+
+/* On a phone it takes the whole width, as a machine's does. */
+@media (max-width: 600px) {
+    .digi-node-panel #jobs .digi-node-job > .digi-node-job-details {
+        margin-left: 0;
+    }
 }
 
 .digi-node-dot[data-run="3"],
