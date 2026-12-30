@@ -48,7 +48,7 @@ webApplicationBuilder.Services.AddResponseCompression(responseCompressionOptions
 await DiGi.User.WebAPI.UI.Modify.InitializeAsync(webApplicationBuilder.Services);
 
 // The settings tabs this host offers (D50): all three of them, so no settings tab answers 404 here and the
-// tab bar shows exactly Account, Integrations and Nodes.
+// Profile menu shows exactly Account, Integrations and Nodes.
 webApplicationBuilder.Services.Configure<DiGi.User.WebAPI.UI.Classes.UserWebAPIUIOptions>(userWebAPIUIOptions => userWebAPIUIOptions.SettingsTabs =
 [
     DiGi.User.WebAPI.UI.Constants.SettingsTab.Account,

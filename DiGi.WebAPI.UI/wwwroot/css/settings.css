@@ -4,55 +4,20 @@
    (DiGi.GIS.WebAPI.UI, DiGi.WebAPI.UI) receive a build-time copy through their CopyUserAssets target, so an
    edit made in a copy is overwritten by the next build.
 
-   It styles only what the shared views add: the tab bar, the cards, the stacked form fields and the
+   It styles only what the shared views add: the cards, the stacked form fields and the
    access-token card. The base shell (digi-web.css: --primary-color and friends, .gis-button, .text-danger)
    is loaded before it by every host's layout, so the custom properties below fall back to their own values
    when a host does not load that sheet.
    ========================================================================== */
 
-/* --- Tab bar: a row of links, aria-current="page" on the active one (no JavaScript state). It is as wide as the
-   cards below it; the gap above it leaves room for the host's header toggle. --- */
-.settings-tabs {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    box-sizing: border-box;
-    width: calc(100% - 2rem);
-    max-width: 58rem;
-    margin: 1.75rem auto 1.25rem;
-    padding: 0;
-    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
-}
-
-.settings-tab {
-    display: inline-block;
-    padding: 0.6rem 1rem;
-    color: var(--text-muted, #666);
-    font-weight: 600;
-    text-decoration: none;
-    border-bottom: 3px solid transparent;
-    margin-bottom: -1px;
-    border-radius: 4px 4px 0 0;
-}
-
-.settings-tab:hover {
-    color: var(--text-active-link, #005a9e);
-    background: var(--primary-light, #e1f0fe);
-}
-
-.settings-tab[aria-current="page"] {
-    color: var(--primary-color, #0078d4);
-    border-bottom-color: var(--primary-color, #0078d4);
-}
-
-/* --- Page container and cards: every card of every tab has the one width --- */
+/* --- Page container and cards: every card of every tab has the one width. The gap above leaves room for
+   the host's header toggle. --- */
 .settings-panel {
     box-sizing: border-box;
     width: 100%;
     max-width: 60rem;
     margin: 0 auto;
-    padding: 0 1rem 3rem;
+    padding: 1.75rem 1rem 3rem;
 }
 
 /* Parts are hidden rather than removed; a display rule of these styles or of the host's must not bring one back. */
@@ -372,11 +337,7 @@
 /* --- Phone --- */
 @media (max-width: 600px) {
     .settings-panel {
-        padding: 0 0.75rem 2rem;
-    }
-
-    .settings-tabs {
-        width: calc(100% - 1.5rem);
+        padding: 1.75rem 0.75rem 2rem;
     }
 
     .settings-card {
@@ -884,6 +845,134 @@
     gap: 0.5rem;
 }
 
+/* The three dots of a row in a list that scrolls: a popover, so the list does not cut it off. user.js places it. */
+.digi-node-menu-list {
+    position: fixed;
+    inset: auto;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 12rem;
+    max-width: min(20rem, calc(100vw - 1rem));
+    margin: 0;
+    padding: 0.35rem;
+    color: inherit;
+    box-shadow: var(--shadow-default, 0 4px 12px rgba(0, 0, 0, 0.1));
+}
+
+.digi-node-menu-list:popover-open {
+    display: flex;
+    flex-direction: column;
+}
+
+.digi-node-menu-item {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text-dark, #333);
+    font: inherit;
+    font-size: 0.9rem;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.digi-node-menu-item:hover {
+    background: var(--primary-light, #e1f0fe);
+    color: var(--primary-hover, #005a9e);
+}
+
+.digi-node-menu-item:focus-visible {
+    outline: 2px solid var(--primary-color, #0078d4);
+    outline-offset: -2px;
+}
+
+.digi-node-menu-item:disabled {
+    background: none;
+    color: var(--text-gray-light, #999);
+    cursor: not-allowed;
+}
+
+.digi-node-menu-list .digi-node-menu-hint {
+    margin: 0.25rem 0.75rem 0.5rem;
+}
+
+/* --- Dialog of one run: the head stays, the body scrolls --- */
+.digi-node-dialog.digi-node-sheet {
+    width: min(48rem, calc(100vw - 2rem));
+    padding: 0;
+    overflow: hidden;
+}
+
+.digi-node-sheet[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.digi-node-dialog.digi-node-sheet-small {
+    width: min(28rem, calc(100vw - 2rem));
+}
+
+.digi-node-sheet-head {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1rem 0.85rem 1.5rem;
+    border-bottom: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-sheet-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.digi-node-sheet-title > * {
+    margin: 0;
+}
+
+.digi-node-sheet-body {
+    flex: 0 1 auto;
+    min-height: 0;
+    padding: 1rem 1.5rem 1.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.digi-node-sheet-body > .digi-node-job-details,
+.digi-node-sheet-body > .digi-node-setup-save {
+    margin-top: 0;
+}
+
+/* The names of the facts and of the parameters stand in one column, and a long one wraps. */
+@media (min-width: 601px) {
+    .digi-node-sheet .digi-node-detail-label {
+        flex: 0 0 min(12rem, 40%);
+        overflow-wrap: anywhere;
+    }
+}
+
+/* The files of a large run scroll on their own, so what follows them stays near. */
+.digi-node-sheet .digi-node-workflow-outputs {
+    max-height: 18rem;
+    padding: 0.25rem 0.75rem;
+    overflow-y: auto;
+    border: 1px solid var(--border-color-light, #e0e0e0);
+    border-radius: 6px;
+}
+
+.digi-node-sheet .digi-node-workflow-output + .digi-node-workflow-output {
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+.digi-node-workflow-output-name {
+    overflow-wrap: anywhere;
+}
+
 /* --- Notification settings dialog --- */
 .digi-node-dialog {
     box-sizing: border-box;
@@ -942,17 +1031,8 @@
     box-shadow: 0 0 0 2px var(--primary-light, #e1f0fe);
 }
 
-/* --- Phone: the tab bar scrolls instead of wrapping, rows collapse, labels stack above values (10 §5) --- */
+/* --- Phone: rows collapse, labels stack above values (10 §5) --- */
 @media (max-width: 600px) {
-    .settings-tabs {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-    }
-
-    .settings-tab {
-        flex: none;
-    }
-
     /* Dot, name and buttons on the first line; status and badge under the name. */
     .digi-node-row .digi-node-row-head {
         display: grid;
@@ -1242,18 +1322,6 @@
     margin: 0;
 }
 
-.digi-node-trial,
-.digi-node-memory {
-    margin-top: 0.5rem;
-    overflow-wrap: anywhere;
-}
-
-.digi-node-trial > button,
-.digi-node-trial-question button,
-.digi-node-memory button {
-    margin: 0.25rem 0.5rem 0.25rem 0;
-}
-
 /* --- Job details --- */
 /* The buttons stay on the right of a long title instead of dropping below it. */
 .digi-node-job-title {
@@ -1293,7 +1361,30 @@
 }
 
 .digi-node-job-block {
-    margin-top: 0.75rem;
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+/* The title of a part on the left, what it offers on the right. */
+.digi-node-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.5rem;
+}
+
+.digi-node-block-head a.gis-button {
+    text-decoration: none;
+}
+
+.digi-node-block-title {
+    margin: 0;
+    color: var(--text-dark, #333);
+    font-size: 0.95rem;
+    font-weight: 600;
 }
 
 .digi-node-log {
@@ -1577,17 +1668,15 @@
     }
 }
 
-/* --- The counts on the tabs of the Nodes page --- */
-/* One shape for both: the unread count in red, filled by the header's bell, and the running or waiting jobs in blue,
-   which are information and not a warning. */
-.digi-node-tab-count,
+/* --- The running or waiting jobs on the Jobs tab: blue, as information and not a warning. The unread count beside it
+   (.digi-node-tab-count) is in node-bell.css, since the Profile menu of every page carries it too. --- */
 .digi-node-tab-active {
     display: inline-block;
     min-width: 1.25rem;
     margin-left: 0.4rem;
     padding: 0 0.35rem;
     border-radius: 999px;
-    background: #c62828;
+    background: var(--primary-color, #0078d4);
     color: #fff;
     font-size: 0.75rem;
     font-weight: 700;
@@ -1595,11 +1684,6 @@
     text-align: center;
 }
 
-.digi-node-tab-active {
-    background: var(--primary-color, #0078d4);
-}
-
-.digi-node-tab-count[hidden],
 .digi-node-tab-active[hidden] {
     display: none;
 }
@@ -2066,6 +2150,13 @@
         min-width: 0;
         min-height: 2.75rem;
         padding: 0 0.5rem;
+    }
+
+    /* Download and Keep keep their padding: their row is as wide as they are. */
+    .digi-node-panel .digi-node-workflow-output .gis-button {
+        flex-basis: auto;
+        min-width: max-content;
+        padding: 0 0.9rem;
     }
 
     .settings-panel.digi-node-panel .digi-node-row-actions .digi-node-delete[hidden],
