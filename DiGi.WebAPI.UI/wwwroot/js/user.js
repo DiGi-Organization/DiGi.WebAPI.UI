@@ -1459,9 +1459,14 @@ const digiUser = (function () {
         button.className = className ? `gis-button ${className}` : 'gis-button';
         button.textContent = text;
         button.addEventListener('click', async function () {
+            const isFocused = document.activeElement === button;
             button.disabled = true;
             await action();
             button.disabled = false;
+            // Disabling it took the focus away; whoever pressed it with the keyboard goes on from here.
+            if (isFocused && document.activeElement === document.body) {
+                button.focus();
+            }
         });
         return button;
     }
@@ -2269,6 +2274,8 @@ const digiUser = (function () {
         more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
         trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
         question: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3', 'M12 17h.01'],
+        pause: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M10 15V9', 'M14 15V9'],
+        resume: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm10 8 6 4-6 4z'],
         check: ['m5 12 5 5 9-10'],
         close: ['M6 6l12 12', 'M18 6 6 18']
     };
@@ -4811,14 +4818,77 @@ const digiUser = (function () {
     }
 
     /**
-     * The status of a workflow as the list writes it: "Running", "Failed (a step failed) \u00b7 3 failed".
+     * What a workflow with the status Running really does. The server keeps that one status from the start to the
+     * end; whether anything runs is told by its steps, and a pause by PausedAt.
+     *
+     * @param {Object} workflow - A NodeWorkflowResult.
+     * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read.
+     * @returns {string} "running", "waiting" (for a machine), "pausing" (what runs still ends) or "paused"; '' for another status.
+     */
+    function nodeWorkflowActivity(workflow, details) {
+        if (workflow.Status !== 3) {
+            return '';
+        }
+
+        const steps = ((details || {}).Steps || []).filter(function (step) { return step.Status < 10; });
+        // A step that runs without a job of its own is one of the server.
+        const isRunning = steps.some(function (step) { return step.RunningCount > 0 || (step.Status === 3 && !(step.WaitingCount > 0)); });
+        if (workflow.PausedAt) {
+            return isRunning ? 'pausing' : 'paused';
+        }
+
+        return !isRunning && steps.some(function (step) { return step.WaitingCount > 0; }) ? 'waiting' : 'running';
+    }
+
+    // The words of nodeWorkflowActivity, and the dot beside them: a waiting one looks like a queued job.
+    const nodeWorkflowActivityTexts = { running: 'Running', waiting: 'Waiting', pausing: 'Pausing\u2026', paused: 'Paused' };
+    const nodeWorkflowActivityDots = { running: '3', waiting: '1', pausing: 'paused', paused: 'paused' };
+
+    /**
+     * The word for what a workflow with the status Running really does, also for a page of a host such as the results map.
+     *
+     * @param {Object} workflow - A NodeWorkflowResult.
+     * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read.
+     * @returns {string} "Running", "Waiting", "Pausing\u2026" or "Paused"; '' for another status.
+     */
+    function nodeWorkflowActivityText(workflow, details) {
+        return nodeWorkflowActivityTexts[nodeWorkflowActivity(workflow, details)] || '';
+    }
+
+    /**
+     * What stands under the progress of a workflow that does not simply run.
+     *
+     * @param {Object} workflow - A NodeWorkflowResult.
+     * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read.
+     * @returns {string} The sentence, or ''.
+     */
+    function nodeWorkflowActivityMessage(workflow, details) {
+        switch (nodeWorkflowActivity(workflow, details)) {
+            case 'waiting':
+                return 'Waiting for a machine.';
+            case 'pausing': {
+                const count = ((details || {}).Steps || []).reduce(function (sum, step) { return sum + (step.RunningCount || 0); }, 0);
+                return count > 0 ? `Finishing ${count.toLocaleString()} running ${count === 1 ? 'job' : 'jobs'}.` : 'Finishing the running step.';
+            }
+            case 'paused': {
+                const deadline = Date.parse(workflow.DeadlineAt || '');
+                return deadline ? `Must finish by ${new Date(deadline).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}.` : '';
+            }
+            default:
+                return '';
+        }
+    }
+
+    /**
+     * The status of a workflow as the list writes it: "Running", "Paused", "Failed (a step failed) \u00b7 3 failed".
      *
      * @param {Object} workflow - A NodeWorkflowResult.
      * @param {boolean} [isShort] - For the line of a folded row: a failed or canceled one without why and how much.
+     * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read; without it a waiting one reads "Running".
      * @returns {string} The sentence.
      */
-    function nodeWorkflowStatusText(workflow, isShort) {
-        let text = nodeWorkflowStatusTexts[workflow.Status] || 'Unknown';
+    function nodeWorkflowStatusText(workflow, isShort, details) {
+        let text = nodeWorkflowActivityText(workflow, details) || nodeWorkflowStatusTexts[workflow.Status] || 'Unknown';
         if (isShort && (workflow.Status === 11 || workflow.Status === 12)) {
             return text;
         }
@@ -4987,7 +5057,10 @@ const digiUser = (function () {
             name.textContent = nodeStepTitle(current && current.Name, current && current.Version, step.StepId, step.PackageName);
             const state = createNodeElement('span', 'digi-node-job-state');
             const counts = [
-                nodeWorkflowStepStatusTexts[step.Status] || 'Unknown',
+                // The jobs of a running step may all wait, for a machine or for the end of a pause.
+                step.Status === 3 && step.WaitingCount > 0 && !(step.RunningCount > 0)
+                    ? (current && current.PausedAt ? 'Paused' : 'Waiting')
+                    : nodeWorkflowStepStatusTexts[step.Status] || 'Unknown',
                 step.TotalCount > 0 ? `${step.SucceededCount.toLocaleString()} of ${step.TotalCount.toLocaleString()} done` : '',
                 step.RunningCount > 0 ? `${step.RunningCount.toLocaleString()} running` : '',
                 step.WaitingCount > 0 ? `${step.WaitingCount.toLocaleString()} waiting` : '',
@@ -5161,7 +5234,7 @@ const digiUser = (function () {
         }
 
         async function refresh(workflow, details) {
-            const signature = `${workflow.Status}|${workflow.EndedStepCount}|${workflow.FailedCount}|${workflow.WithoutResultCount}|${workflow.FinishedAt}`;
+            const signature = `${workflow.Status}|${workflow.EndedStepCount}|${workflow.FailedCount}|${workflow.WithoutResultCount}|${workflow.FinishedAt}|${workflow.PausedAt}`;
             if (details) {
                 loaded = signature;
                 read = { details: details, text: JSON.stringify(details) };
@@ -5336,6 +5409,7 @@ const digiUser = (function () {
         // changed what a setup shows as its last run, and what the next estimate rests on.
         let setups = [];
         let runsSignature = null;
+        let activitiesSignature = null;
 
         // ?job=<id> (10 §2.3): that job stands in the list, open, however old it is.
         const linkedParameter = (new URLSearchParams(window.location.search).get('job') || '').toLowerCase();
@@ -5461,7 +5535,11 @@ const digiUser = (function () {
                 listedWorkflows = (stateWorkflowResult.data && stateWorkflowResult.data.NodeWorkflows) || [];
             }
 
-            await Promise.all(workflows.map(async function (workflow) {
+            // Also a run the status filter reached past the newest ones: only its steps say whether it runs or waits.
+            const read = workflows.concat(listedWorkflows.filter(function (listed) {
+                return !workflows.some(function (workflow) { return workflow.Id === listed.Id; });
+            }));
+            await Promise.all(read.map(async function (workflow) {
                 if (workflow.Status >= 10) {
                     // Its open panel reads it once more, for the files.
                     workflowDetails.delete(workflow.Id);
@@ -5552,6 +5630,12 @@ const digiUser = (function () {
                 }
 
                 runsSignature = statuses;
+            }
+
+            // The setups name the state of their last run, so a pause or a wait is told there too.
+            const activities = all.map(function (item) { return `${item.key}:${item.value.Status}:${item.isWorkflow ? nodeWorkflowActivity(item.value, item.details) : ''}`; }).join(',');
+            if (activities !== activitiesSignature) {
+                activitiesSignature = activities;
                 await loadSetups();
             }
 
@@ -6025,12 +6109,37 @@ const digiUser = (function () {
             });
             const planNote = menu.addHint();
 
+            // Beside the menu, in the column of Delete, which only an ended run has. What runs is never stopped by it.
+            const pauseButton = createNodeIconButton('pause', 'Pause this run', async function () {
+                say('');
+                const isPaused = !!workflow.PausedAt;
+                // The wire name of UserNodeWorkflowPauseParameter.
+                const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/${isPaused ? 'resume' : 'pause'}`, { Id: workflow.Id });
+                if (!answer.ok && answer.status !== 401) {
+                    say(answer.status === 409 ? 'This run has already ended.' : `The run could not be ${isPaused ? 'resumed' : 'paused'}. Try again.`);
+                }
+
+                await poll.refresh();
+            }, 'digi-node-pause');
+            let isPauseShown = false;
+
+            function showPause() {
+                pauseButton.hidden = workflow.Status !== 3;
+                const isPaused = !!workflow.PausedAt;
+                if (isPaused !== isPauseShown) {
+                    isPauseShown = isPaused;
+                    pauseButton.replaceChildren(createNodeIcon(isPaused ? 'resume' : 'pause'));
+                    pauseButton.title = isPaused ? 'Resume this run' : 'Pause this run';
+                    pauseButton.setAttribute('aria-label', pauseButton.title);
+                }
+            }
+
             const deleteButton = createDeleteRunButton('workflows', function () { return workflow; }, function () {
                 return `Delete this run of "${name.textContent}"? Its logs, results and files are removed for good, also files you marked Keep. Results already stored in the shared data stay. This cannot be undone.`;
             }, say);
 
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(menu.element, deleteButton, toggle.element);
+            actions.append(menu.element, pauseButton, deleteButton, toggle.element);
             head.append(dot, title, actions);
             row.append(head, line, approval.element, refusal, panel.element);
 
@@ -6038,11 +6147,11 @@ const digiUser = (function () {
                 workflow = item.value;
                 details = item.details || null;
                 row.setAttribute('data-workflow-id', workflow.Id || '');
-                dot.setAttribute('data-run', String(workflow.Status));
+                dot.setAttribute('data-run', nodeWorkflowActivityDots[nodeWorkflowActivity(workflow, details)] || String(workflow.Status));
 
                 const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
                 name.textContent = nodeWorkflowTitle(workflow.Name, workflow.Version);
-                state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow, true), formatAge(workflow.CreatedAt)].join(' \u00b7 ');
+                state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow, true, details), formatAge(workflow.CreatedAt)].join(' \u00b7 ');
                 badge.textContent = nodeStartedByText(workflow);
                 badge.hidden = !badge.textContent;
                 approval.element.hidden = workflow.Status !== 6;
@@ -6060,11 +6169,8 @@ const digiUser = (function () {
                     numbers.textContent = value.text;
                 }
 
-                const steps = ((details || {}).Steps || []).filter(function (step) { return step.Status < 10; });
-                const isWaiting = workflow.Status === 3 && steps.some(function (step) { return step.WaitingCount > 0; })
-                    && !steps.some(function (step) { return step.RunningCount > 0; });
-                message.textContent = isWaiting ? 'Waiting for a machine.' : '';
-                message.hidden = !isWaiting;
+                message.textContent = nodeWorkflowActivityMessage(workflow, details);
+                message.hidden = !message.textContent;
                 line.hidden = progress.hidden && message.hidden;
 
                 const isEnded = workflow.Status >= 10;
@@ -6072,6 +6178,7 @@ const digiUser = (function () {
                 saveItem.hidden = !isEnded;
                 // A waiting request is ended with Deny, on its card.
                 cancelItem.hidden = workflow.Status !== 3;
+                showPause();
                 // A trial is followed by "Run everything", never by a plain repeat.
                 rerunItem.hidden = workflow.IsTrial ? !isEnded : !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
                 rerunItem.textContent = workflow.IsTrial ? 'Run everything' : workflow.FailedCount > 0 ? 'Run missing' : 'Run again';
@@ -7232,7 +7339,9 @@ const digiUser = (function () {
                 state.textContent = `${title} \u00b7 ${machine}`;
 
                 if (item.LastRunAt) {
-                    const result = nodeWorkflowStatusTexts[item.LastWorkflowStatus] || nodeJobStatusTexts[item.LastJobStatus] || '';
+                    const lastDetails = item.LastWorkflowStatus === 3 ? workflowDetails.get(setup.LastWorkflowId) : null;
+                    const activity = lastDetails && lastDetails.NodeWorkflow ? nodeWorkflowActivityText(lastDetails.NodeWorkflow, lastDetails) : '';
+                    const result = activity || nodeWorkflowStatusTexts[item.LastWorkflowStatus] || nodeJobStatusTexts[item.LastJobStatus] || '';
                     const took = item.LastRunFinishedAt ? `took ${formatDuration(Date.parse(item.LastRunFinishedAt) - Date.parse(item.LastRunAt))}` : '';
                     last.textContent = [`Last run ${formatAge(item.LastRunAt)}`, result, took].filter(Boolean).join(' \u00b7 ');
                 } else {
@@ -8498,6 +8607,7 @@ const digiUser = (function () {
         setupSettingsForm: setupSettingsForm,
         setupPasswordForm: setupPasswordForm,
         createMeter: createMeter,
+        nodeWorkflowActivityText: nodeWorkflowActivityText,
         setupNodeTabs: setupNodeTabs,
         setupNodes: setupNodes,
         setupNodePairing: setupNodePairing,

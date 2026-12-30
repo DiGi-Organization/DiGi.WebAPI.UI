@@ -1995,6 +1995,11 @@
     visibility: hidden;
 }
 
+/* Pause stands in the column of Delete: a run that can be paused has not ended, so it has no Delete. */
+.settings-panel.digi-node-panel .digi-node-row-actions .digi-node-pause:not([hidden]) + .digi-node-delete[hidden] {
+    display: none !important;
+}
+
 .digi-node-panel .digi-node-job-title {
     align-items: center;
 }
@@ -2028,6 +2033,11 @@
 
 .digi-node-dot[data-run="1"] {
     background: transparent;
+}
+
+.digi-node-dot[data-run="paused"] {
+    border-color: #757575;
+    background: #757575;
 }
 
 .digi-node-dot[data-run="4"],
