@@ -2282,6 +2282,7 @@ const digiUser = (function () {
         pause: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M10 15V9', 'M14 15V9'],
         resume: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm10 8 6 4-6 4z'],
         check: ['m5 12 5 5 9-10'],
+        battery: ['M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z', 'M22 11v2', 'M6 11v2', 'M10 11v2'],
         close: ['M6 6l12 12', 'M18 6 6 18']
     };
 
@@ -2796,7 +2797,13 @@ const digiUser = (function () {
             const specFull = createNodeElement('span', 'digi-node-spec-full');
             const specShort = createNodeElement('span', 'digi-node-spec-short');
             const onBattery = createNodeElement('span', 'digi-node-on-battery');
-            onBattery.textContent = '\ud83d\udd0b on battery';
+            onBattery.append(createNodeIcon('battery'), ' on battery');
+            // A laptop on mains power: the symbol alone, with its words for a tooltip and a screen reader.
+            const battery = createNodeElement('span', 'digi-node-battery');
+            battery.setAttribute('role', 'img');
+            battery.setAttribute('aria-label', 'Has a battery');
+            battery.title = 'Has a battery';
+            battery.appendChild(createNodeIcon('battery'));
             const asOf = createNodeElement('span', 'digi-node-as-of');
             specLine.append(specFull, specShort, onBattery, asOf);
 
@@ -2878,6 +2885,10 @@ const digiUser = (function () {
                 specFull.textContent = specification ? specificationLine(specification) : 'Specification not reported yet';
                 specShort.textContent = specification ? shortSpecificationLine(specification) : 'Specification not reported yet';
                 onBattery.hidden = !(specification && specification.HasBattery && machine.OnBattery);
+                // One symbol: with "on battery" shown, the line needs no second one.
+                if (specification && specification.HasBattery && onBattery.hidden) {
+                    specFull.append(' \u00b7 ', battery);
+                }
 
                 // A machine that is off (7, 8) keeps what it reported last, and says how old that is.
                 asOf.hidden = !(specification && (overview.Status === 7 || overview.Status === 8));
@@ -2936,10 +2947,6 @@ const digiUser = (function () {
                     : 'no GPU',
                 formatDisk(specification.FreeDiskGiB)
             ];
-
-            if (specification.HasBattery) {
-                parts.push('\ud83d\udd0b');
-            }
 
             return parts.join(' \u00b7 ');
         }

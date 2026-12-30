@@ -692,6 +692,13 @@
     font-weight: 600;
 }
 
+.digi-node-on-battery svg,
+.digi-node-battery svg {
+    width: 1.15em;
+    height: 1.15em;
+    vertical-align: -0.2em;
+}
+
 .digi-node-as-of {
     font-style: italic;
 }
