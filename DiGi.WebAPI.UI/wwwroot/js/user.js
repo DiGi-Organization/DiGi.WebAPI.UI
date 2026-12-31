@@ -5726,15 +5726,21 @@ const digiUser = (function () {
         function showFacts(workflow) {
             facts.textContent = '';
             const fact = function (label, value) { addNodeFact(facts, label, value); };
+            const series = workflow.SeriesResult || null;
+            // Once a series has ended, the reason and the times are its own, not those of its latest run.
+            const ended = series && series.Status >= 10 ? series : null;
+            const run = ended ? { Status: ended.Status, Reason: ended.Reason, CreatedAt: ended.CreatedAt, FinishedAt: ended.FinishedAt } : workflow;
 
-            fact('Reason', nodeReasonText(workflow));
+            fact('Reason', nodeReasonText(run));
+            fact('Runs', series ? (series.RunCount || 0).toLocaleString() : '');
+            fact('Stored', series && series.StoredCount > 0 ? series.StoredCount.toLocaleString() : '');
             fact('Failed parts', workflow.FailedCount > 0 ? workflow.FailedCount.toLocaleString() : '');
             // A count only the job reports know: null is not shown, because then nothing says how many (DiGi-Organization/DiGi.Node#59).
             fact('Results missing', workflow.WithoutResultCount > 0 ? workflow.WithoutResultCount.toLocaleString() : '');
-            fact('Created', formatDateTime(workflow.CreatedAt));
-            fact('Finished', workflow.FinishedAt ? formatDateTime(workflow.FinishedAt) : '');
-            fact('Ran for', workflow.FinishedAt ? formatDuration(Date.parse(workflow.FinishedAt) - Date.parse(workflow.CreatedAt || '')) : '');
-            fact('Estimated', nodeEstimateOutcomeText(workflow.Estimate, workflow.CreatedAt, workflow.FinishedAt));
+            fact('Created', formatDateTime(run.CreatedAt));
+            fact('Finished', run.FinishedAt ? formatDateTime(run.FinishedAt) : '');
+            fact('Ran for', run.FinishedAt ? formatDuration(Date.parse(run.FinishedAt) - Date.parse(run.CreatedAt || '')) : '');
+            fact('Estimated', ended ? '' : nodeEstimateOutcomeText(workflow.Estimate, workflow.CreatedAt, workflow.FinishedAt));
         }
 
         // A finished trial (25 §3.3): whether it succeeded, and what everything would need.
@@ -5929,7 +5935,7 @@ const digiUser = (function () {
             // Rebuilt only on a change, so a button keeps the focus between rounds. The names of the parameters may
             // arrive after the run itself.
             const schemaJson = context.schemaOf(workflow.Name, workflow.Version);
-            const signature = JSON.stringify([workflow.Status, workflow.FinishedAt, !!schemaJson, read.text]);
+            const signature = JSON.stringify([workflow.Status, workflow.FinishedAt, !!schemaJson, read.text, workflow.SeriesResult]);
             if (signature === shown) {
                 return;
             }
@@ -5951,6 +5957,13 @@ const digiUser = (function () {
         }
 
         async function refresh(workflow, details) {
+            // A series whose latest run was deleted: there is nothing to read.
+            if (!workflow.Id) {
+                read = { details: {}, text: '' };
+                show(workflow);
+                return;
+            }
+
             const signature = `${workflow.Status}|${workflow.EndedStepCount}|${workflow.FailedCount}|${workflow.WithoutResultCount}|${workflow.FinishedAt}|${workflow.PausedAt}`;
             if (details) {
                 loaded = signature;
@@ -6202,13 +6215,13 @@ const digiUser = (function () {
             }, 'digi-node-delete');
         }
 
-        const seriesElement = section.querySelector('[data-role="series"]');
-        const seriesRows = seriesElement ? createNodeRows(seriesElement, createSeriesRow) : null;
         const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
         keepNodePeriod(periodFilter, 'digi-node-jobs-period');
         // The repeated runs as last read.
         let seriesList = [];
+        // The latest run of a series that has a row of its own, by the id of the run, once it has ended.
+        const seriesRuns = new Map();
 
         // The wire name of UserNodeWorkflowSeriesParameter.
         async function changeSeries(id, action, failure, say) {
@@ -6262,7 +6275,7 @@ const digiUser = (function () {
             const [result, workflowResult, seriesResult] = await Promise.all([
                 fetchNodeJson(`${baseUrl()}/user/nodes/jobs?take=${take}&standalone=true`),
                 fetchNodeJson(`${baseUrl()}/user/nodes/workflows?take=${take}`),
-                seriesRows ? fetchNodeJson(`${baseUrl()}/user/nodes/workflows/series?take=20`) : Promise.resolve({ ok: false, status: 404, data: null })
+                fetchNodeJson(`${baseUrl()}/user/nodes/workflows/series?take=20`)
             ]);
 
             // A service without workflows answers 404: the jobs are shown all the same.
@@ -6315,6 +6328,29 @@ const digiUser = (function () {
                 }
             }));
 
+            // The latest run of each series: from the lists when they hold it, else read on its own. An ended one is
+            // kept, since it no longer changes.
+            const latestRuns = new Map();
+            await Promise.all(seriesList.map(async function (series) {
+                const id = series.WorkflowId;
+                if (!id) {
+                    return;
+                }
+
+                let run = read.find(function (workflow) { return workflow.Id === id; }) || seriesRuns.get(id);
+                if (!run) {
+                    const answer = await fetchNodeJson(`${baseUrl()}/user/nodes/workflows/item?id=${encodeURIComponent(id)}`);
+                    run = answer.ok && answer.data ? answer.data.NodeWorkflow : null;
+                    if (run && run.Status >= 10) {
+                        seriesRuns.set(id, run);
+                    }
+                }
+
+                if (run) {
+                    latestRuns.set(series.Id, run);
+                }
+            }));
+
             const jobItem = function (job) {
                 return { key: `job:${job.Id || ''}`, createdAt: job.CreatedAt, value: job };
             };
@@ -6343,9 +6379,6 @@ const digiUser = (function () {
                 moreButton.hidden = !((reaches(listedJobs) || reaches(listedWorkflows) || matched.length > take) && take < 200);
             }
 
-            if (periodNote) {
-                periodNote.hidden = !listed.some(isHidden);
-            }
 
             if (linkedJobId && !linkedMissing && !items.some(isLinkedItem)) {
                 const linked = jobs.concat(listedJobs).find(isLinked) || await readLinkedJob();
@@ -6364,7 +6397,7 @@ const digiUser = (function () {
             }
 
             const named = state === null ? jobs : jobs.concat(listedJobs);
-            const namedWorkflows = state === null ? workflows : workflows.concat(listedWorkflows);
+            const namedWorkflows = (state === null ? workflows : workflows.concat(listedWorkflows)).concat(Array.from(latestRuns.values()));
             await readNames(machineNames, named.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(namedWorkflows.map(function (workflow) { return workflow.NodeId; })),
                 '/user/nodes', 'NodeOverviews', function (overview) {
                     const machine = overview.Node || {};
@@ -6414,8 +6447,33 @@ const digiUser = (function () {
                 }
             }
 
-            if (seriesRows) {
-                showSeries(seriesList.filter(function (series) { return !merged.has(series.Id); }));
+            // Any other series has a row of its own among the jobs: between two runs, after its end, or when the
+            // filters leave its run out. It takes the status, period and place of the series, the rest from its latest run.
+            const seriesItems = seriesList.filter(function (series) { return !merged.has(series.Id); }).map(function (series) {
+                const run = latestRuns.get(series.Id);
+                return {
+                    key: `series:${series.Id}`,
+                    isWorkflow: true,
+                    isSeries: true,
+                    createdAt: series.FinishedAt || series.CreatedAt,
+                    // Without its latest run, which the owner may delete, the row knows only what the series says.
+                    value: run || { Id: '', Name: series.Name, Version: series.Version, Status: series.Status, CreatedAt: series.CreatedAt, FinishedAt: series.FinishedAt },
+                    series: series,
+                    details: run ? workflowDetails.get(run.Id) : undefined
+                };
+            }).filter(function (item) {
+                const value = item.series.Status;
+                return state !== null ? value === state : status !== 'active' || value < 10;
+            });
+            const isHiddenSeries = function (item) { return item.series.Status >= 10 && isOld(item.createdAt); };
+            const shownSeries = seriesItems.filter(function (item) { return !isHiddenSeries(item); });
+            if (shownSeries.length > 0) {
+                items.push(...shownSeries);
+                items.sort(function (first, second) { return Date.parse(second.createdAt || '') - Date.parse(first.createdAt || ''); });
+            }
+
+            if (periodNote) {
+                periodNote.hidden = !(listed.some(isHidden) || seriesItems.some(isHiddenSeries));
             }
 
             if (rows) {
@@ -6451,107 +6509,6 @@ const digiUser = (function () {
             }) || workflows.some(function (workflow) { return workflow.Status === 3 || workflow.Status === 6; });
 
             return active ? 3 * 1000 : (waiting ? 10 * 1000 : 30 * 1000);
-        }
-
-        // The repeated runs that go on, and for a day those that ended, so that nobody misses why.
-        function showSeries(list) {
-            const shown = (list || []).filter(function (series) {
-                return series.Status < 10 || Date.now() - (Date.parse(series.FinishedAt || '') || 0) < 24 * 60 * 60 * 1000;
-            });
-            seriesRows.show(shown, function (series) { return series.Id; });
-            seriesElement.hidden = shown.length === 0;
-        }
-
-        // One series of repeated runs (NodeWorkflowSeriesResult) with no run going on in the list below: between two
-        // runs, after its end, or when the filters leave its run out.
-        function createSeriesRow() {
-            let series = {};
-
-            const row = createNodeElement('div', 'digi-node-job');
-            const head = createNodeElement('div', 'digi-node-job-head');
-            const dot = createNodeElement('span', 'digi-node-dot');
-            dot.setAttribute('aria-hidden', 'true');
-            const title = createNodeElement('span', 'digi-node-job-title');
-            const name = createNodeElement('span', 'digi-node-name');
-            const badge = createNodeElement('span', 'digi-node-badge');
-            badge.textContent = 'Repeats';
-            const state = createNodeElement('span', 'digi-node-job-state');
-            title.append(name, badge, state);
-
-            const line = createNodeElement('div', 'digi-node-job-line');
-            const message = createNodeElement('div', 'digi-node-job-message');
-            line.appendChild(message);
-
-            const refusal = createNodeElement('p', 'digi-node-reason');
-            refusal.setAttribute('role', 'status');
-            refusal.hidden = true;
-
-            function say(text) {
-                refusal.textContent = text;
-                refusal.hidden = !text;
-            }
-
-            const menu = createNodeRowMenu(function () { });
-            const stopItem = menu.add('Stop after this run', function () {
-                return changeSeries(series.Id, 'stop', 'The repeated runs could not be stopped. Try again.', say);
-            });
-            menu.add('Cancel now', function () {
-                return cancelSeries(series.Id, name.textContent, say);
-            });
-
-            const pauseButton = createNodeIconButton('pause', 'Pause the repeated runs', async function () {
-                const isPaused = !!series.PausedAt;
-                await changeSeries(series.Id, isPaused ? 'resume' : 'pause', `The repeated runs could not be ${isPaused ? 'resumed' : 'paused'}. Try again.`, say);
-            }, 'digi-node-pause');
-            let isPauseShown = false;
-
-            const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(menu.element, pauseButton);
-            head.append(dot, title, actions);
-            row.append(head, line, refusal);
-
-            function update(value) {
-                series = value;
-                row.setAttribute('data-series-id', series.Id || '');
-                name.textContent = nodeWorkflowTitle(series.Name, series.Version);
-
-                const isEnded = series.Status >= 10;
-                const isPaused = !isEnded && !!series.PausedAt;
-                const isRunning = !!series.WorkflowId && series.WorkflowStatus < 10;
-                const next = isEnded || isRunning ? NaN : Date.parse(series.NextRunAt || '');
-                const isDelayed = !isPaused && next > Date.now() + 60 * 1000;
-                dot.setAttribute('data-run', isEnded ? String(series.Status) : isPaused ? 'paused' : isDelayed ? '1' : '3');
-
-                const reason = series.Status === 11 ? nodeJobReasonTexts[series.Reason] : '';
-                const status = isEnded ? `${series.Status === 10 ? 'Finished' : nodeWorkflowStatusTexts[series.Status] || 'Ended'}${reason ? ` (${reason})` : ''}`
-                    : isPaused ? 'Paused' : isDelayed ? 'Waiting' : 'Running';
-                const runCount = series.RunCount || 0;
-                state.textContent = [
-                    isEnded ? `${runCount.toLocaleString()} ${runCount === 1 ? 'run' : 'runs'}` : `Run ${runCount.toLocaleString()}`,
-                    status,
-                    series.StoredCount > 0 ? `${series.StoredCount.toLocaleString()} stored` : '',
-                    formatAge(isEnded ? series.FinishedAt : series.CreatedAt)
-                ].filter(Boolean).join(' \u00b7 ');
-
-                message.textContent = isEnded ? ''
-                    : series.IsStopRequested ? 'No further run starts after this one.'
-                        : isPaused ? 'Nothing new starts until you resume. A paused run must still end by its deadline.'
-                            : isDelayed ? `${series.FailureCount > 0 ? 'The last run failed. ' : ''}The next run starts at ${new Date(next).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : '';
-                line.hidden = !message.textContent;
-
-                menu.element.hidden = isEnded;
-                menu.button.setAttribute('aria-label', `Actions for the repeated runs of ${name.textContent}`);
-                stopItem.hidden = !!series.IsStopRequested;
-                pauseButton.hidden = isEnded;
-                if (isPaused !== isPauseShown) {
-                    isPauseShown = isPaused;
-                    pauseButton.replaceChildren(createNodeIcon(isPaused ? 'resume' : 'pause'));
-                    pauseButton.title = isPaused ? 'Resume the repeated runs' : 'Pause the repeated runs';
-                    pauseButton.setAttribute('aria-label', pauseButton.title);
-                }
-            }
-
-            return { element: row, update: update };
         }
 
         // The three dots of a row, and the Details dialog they open. createDetails builds the content; read answers what
@@ -6841,8 +6798,9 @@ const digiUser = (function () {
 
         function createWorkflowRow() {
             let workflow = {};
-            // The series whose current run this is, or null.
+            // The series whose current or latest run this is, or null; with isSeriesRow the row stands for the series.
             let series = null;
+            let isSeriesRow = false;
             let details = null;
             // The repeat of a start that has no definite answer yet keeps its requestId.
             let pendingRun = null;
@@ -6905,7 +6863,12 @@ const digiUser = (function () {
             }
 
             const panel = createNodeWorkflowDetails(context, false, trialOf);
-            const toggle = createRunToggle('Summary of the workflow', panel, function () { panel.refresh(workflow, details); });
+            // The details of a run of a series tell the series too.
+            function detailed() {
+                return series ? Object.assign({}, workflow, { SeriesResult: series }) : workflow;
+            }
+
+            const toggle = createRunToggle('Summary of the workflow', panel, function () { panel.refresh(detailed(), details); });
 
             const progress = createNodeElement('div', 'digi-node-job-progress');
             const bar = createNodeElement('div', 'digi-load-bar');
@@ -6932,7 +6895,7 @@ const digiUser = (function () {
             }
 
             const menu = createRunMenu(function () { }, function () { return createNodeWorkflowDetails(context, true, trialOf); }, function () {
-                return { title: `${name.textContent}${workflow.IsTrial ? ' \u00b7 Trial' : ''}`, state: state.textContent, items: [workflow, details] };
+                return { title: `${name.textContent}${workflow.IsTrial ? ' \u00b7 Trial' : ''}`, state: state.textContent, items: [detailed(), details] };
             });
 
             const mapLink = menu.addLink('Show on map');
@@ -7039,7 +7002,7 @@ const digiUser = (function () {
             let isPauseShown = false;
 
             function showPause() {
-                pauseButton.hidden = workflow.Status !== 3 && !series;
+                pauseButton.hidden = series ? series.Status >= 10 : workflow.Status !== 3;
                 const isPaused = !!workflow.PausedAt || !!(series && series.PausedAt);
                 if (isPaused !== isPauseShown) {
                     isPauseShown = isPaused;
@@ -7054,18 +7017,42 @@ const digiUser = (function () {
                 return `Delete this run of "${name.textContent}"? Its logs, results and files are removed for good, also files you marked Keep. Results already stored in the shared data stay. This cannot be undone.`;
             }, say);
 
+            // In the column of Delete: an ended series leaves the list, while its runs stay.
+            const removeButton = createNodeIconButton('trash', 'Remove from the list', async function () {
+                say('');
+                const id = series.Id;
+                if (!window.confirm(`Remove the repeated runs of "${name.textContent}" from the list? Their runs, results and what is stored stay.`)) {
+                    return;
+                }
+
+                await changeSeries(id, 'remove', 'The repeated runs could not be removed. Try again later.', say);
+            }, 'digi-node-delete');
+            removeButton.hidden = true;
+
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(menu.element, pauseButton, deleteButton, toggle.element);
+            actions.append(menu.element, pauseButton, deleteButton, removeButton, toggle.element);
             head.append(dot, title, actions);
             row.append(head, line, approval.element, refusal, panel.element);
 
             function update(item) {
                 workflow = item.value;
                 series = item.series || null;
+                isSeriesRow = !!item.isSeries;
                 details = item.details || null;
-                row.setAttribute('data-workflow-id', workflow.Id || '');
-                dot.setAttribute('data-run', series && series.PausedAt ? 'paused'
-                    : nodeWorkflowActivityDots[nodeWorkflowActivity(workflow, details)] || String(workflow.Status));
+                // A series that ended reads as any ended run does; why it ended is told under Details.
+                const isSeriesEnded = isSeriesRow && series.Status >= 10;
+                const next = isSeriesRow && !isSeriesEnded && workflow.Status >= 10 ? Date.parse(series.NextRunAt || '') : NaN;
+                const isDelayed = next > Date.now() + 60 * 1000;
+                if (isSeriesRow) {
+                    row.removeAttribute('data-workflow-id');
+                } else {
+                    row.setAttribute('data-workflow-id', workflow.Id || '');
+                }
+
+                dot.setAttribute('data-run', isSeriesEnded ? String(series.Status)
+                    : series && series.PausedAt ? 'paused'
+                        : isSeriesRow ? (isDelayed ? '1' : '3')
+                            : nodeWorkflowActivityDots[nodeWorkflowActivity(workflow, details)] || String(workflow.Status));
                 if (series) {
                     row.setAttribute('data-series-id', series.Id || '');
                 } else {
@@ -7073,15 +7060,18 @@ const digiUser = (function () {
                 }
 
                 repeatBadge.hidden = !series;
-                const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
+                // Without its latest run a series does not say where it runs.
+                const machineName = !workflow.Target ? '' : workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
                 name.textContent = nodeWorkflowTitle(workflow.Name, workflow.Version);
                 state.textContent = [
-                    series ? `Run ${(series.RunCount || 0).toLocaleString()}` : '',
+                    series && !isSeriesEnded ? `Run ${(series.RunCount || 0).toLocaleString()}` : '',
                     'Workflow',
                     machineName,
-                    series && series.PausedAt ? 'Paused' : nodeWorkflowStatusText(workflow, true, details),
-                    series && series.StoredCount > 0 ? `${series.StoredCount.toLocaleString()} stored` : '',
-                    formatAge(workflow.CreatedAt)
+                    isSeriesEnded ? nodeWorkflowStatusTexts[series.Status] || 'Unknown'
+                        : series && series.PausedAt ? 'Paused'
+                            : isSeriesRow ? (isDelayed ? 'Waiting' : 'Running') : nodeWorkflowStatusText(workflow, true, details),
+                    series && !isSeriesEnded && series.StoredCount > 0 ? `${series.StoredCount.toLocaleString()} stored` : '',
+                    formatAge(isSeriesRow ? item.createdAt : workflow.CreatedAt)
                 ].filter(Boolean).join(' \u00b7 ');
                 badge.textContent = nodeStartedByText(workflow);
                 badge.hidden = !badge.textContent;
@@ -7100,27 +7090,33 @@ const digiUser = (function () {
                     numbers.textContent = value.text;
                 }
 
-                message.textContent = series && series.IsStopRequested ? 'No further run starts after this one.'
-                    : series && series.PausedAt ? 'Nothing new starts until you resume. A paused run must still end by its deadline.'
-                        : nodeWorkflowActivityMessage(workflow, details);
+                message.textContent = isSeriesEnded ? ''
+                    : series && series.IsStopRequested ? 'No further run starts after this one.'
+                        : series && series.PausedAt ? 'Nothing new starts until you resume. A paused run must still end by its deadline.'
+                            : isDelayed ? `${series.FailureCount > 0 ? 'The last run failed. ' : ''}The next run starts at ${new Date(next).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`
+                                : nodeWorkflowActivityMessage(workflow, details);
                 message.hidden = !message.textContent;
                 line.hidden = progress.hidden && message.hidden;
 
-                const isEnded = workflow.Status >= 10;
+                const isEnded = isSeriesRow ? isSeriesEnded : workflow.Status >= 10;
+                const isRunEnded = !!workflow.Id && workflow.Status >= 10;
                 menu.button.setAttribute('aria-label', `Actions for ${name.textContent}`);
-                saveItem.hidden = !isEnded;
+                saveItem.hidden = !isRunEnded;
                 // A waiting request is ended with Deny, on its card.
                 cancelItem.hidden = workflow.Status !== 3 || !!series;
-                stopItem.hidden = !series || !!series.IsStopRequested;
-                cancelSeriesItem.hidden = !series;
+                stopItem.hidden = !series || series.Status >= 10 || !!series.IsStopRequested;
+                cancelSeriesItem.hidden = !series || series.Status >= 10;
                 showPause();
                 // A trial is followed by "Run everything", never by a plain repeat.
-                rerunItem.hidden = workflow.IsTrial ? !isEnded : !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
+                // A series that failed or was cancelled offers it too, also when its latest run succeeded.
+                rerunItem.hidden = isSeriesRow ? !(isEnded && isRunEnded && (series.Status !== 10 || workflow.FailedCount > 0))
+                    : workflow.IsTrial ? !isEnded : !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
                 rerunItem.textContent = workflow.IsTrial ? 'Run everything' : workflow.FailedCount > 0 ? 'Run missing' : 'Run again';
                 setNodePlanReason(rerunItem, planNote, rerunItem.hidden ? '' : choicePlanText(`workflow:${workflow.Name}@${workflow.Version}`));
-                deleteButton.hidden = !isEnded;
+                deleteButton.hidden = isSeriesRow || !isEnded;
+                removeButton.hidden = !isSeriesEnded;
                 trialBadge.hidden = !workflow.IsTrial;
-                if (resultsMapUrl) {
+                if (resultsMapUrl && workflow.Id) {
                     mapLink.href = `${resultsMapUrl}?id=${encodeURIComponent(workflow.Id)}`;
                     mapLink.dataset.workflow = workflow.Name || '';
                     mapLink.dataset.version = workflow.Version || '';
@@ -7130,7 +7126,7 @@ const digiUser = (function () {
                 }
 
                 if (!panel.element.hidden) {
-                    panel.refresh(workflow, details);
+                    panel.refresh(detailed(), details);
                 }
 
                 menu.refresh();

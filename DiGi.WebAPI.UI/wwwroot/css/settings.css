@@ -2132,11 +2132,6 @@
 }
 
 /* The hint of a check box starts right under it. */
-/* The repeated runs stand above the runs they made. */
-.digi-node-series:not([hidden]) {
-    margin-bottom: 0.75rem;
-}
-
 /* A subject's heading is a .settings-subtitle, which draws its own line. */
 .digi-ai-hours {
     margin-top: 1rem;
