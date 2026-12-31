@@ -2810,6 +2810,9 @@ const digiUser = (function () {
         cancel: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm9 9 6 6', 'm15 9-6 6'],
         resume: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm10 8 6 4-6 4z'],
         check: ['m5 12 5 5 9-10'],
+        circle: ['M12 20a8 8 0 1 1 0-16 8 8 0 0 1 0 16z'],
+        running: ['M12 4a8 8 0 1 1-8 8'],
+        dash: ['M6 12h12'],
         battery: ['M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z', 'M22 11v2', 'M6 11v2', 'M10 11v2'],
         close: ['M6 6l12 12', 'M18 6 6 18'],
         info: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M12 11v6', 'M12 7h.01'],
@@ -5691,6 +5694,8 @@ const digiUser = (function () {
         const parametersElement = createNodeElement('div', 'digi-node-job-facts');
         const parametersBlock = createNodeBlock('Parameters', parametersElement);
         const stepsElement = createNodeElement('ol', 'digi-node-workflow-steps');
+        // Without its numbers a list is no list to some screen readers, so it says so itself.
+        stepsElement.setAttribute('role', 'list');
         const stepsBlock = createNodeBlock('Steps', stepsElement);
         const outputsElement = createNodeElement('div', 'digi-node-workflow-outputs');
         outputsElement.tabIndex = 0;
@@ -5759,9 +5764,16 @@ const digiUser = (function () {
             const name = createNodeElement('span', 'digi-node-name');
             name.textContent = nodeStepTitle(current && current.Name, current && current.Version, step.StepId, step.PackageName);
             const state = createNodeElement('span', 'digi-node-job-state');
+            // The jobs of a running step may all wait, for a machine or for the end of a pause.
+            const isWaiting = step.Status === 3 && step.WaitingCount > 0 && !(step.RunningCount > 0);
+            // The symbol says what the first word beside the name says, so it says nothing to a screen reader.
+            const symbol = isWaiting ? 'circle' : { 3: 'running', 10: 'check', 11: 'close', 12: 'dash' }[step.Status] || 'circle';
+            const mark = createNodeElement('span', 'digi-node-step-mark');
+            mark.setAttribute('data-step', symbol);
+            mark.appendChild(createNodeIcon(symbol));
+            item.appendChild(mark);
             const counts = [
-                // The jobs of a running step may all wait, for a machine or for the end of a pause.
-                step.Status === 3 && step.WaitingCount > 0 && !(step.RunningCount > 0)
+                isWaiting
                     ? (current && current.PausedAt ? 'Paused' : 'Waiting')
                     : nodeWorkflowStepStatusTexts[step.Status] || 'Unknown',
                 step.TotalCount > 0 ? `${step.SucceededCount.toLocaleString()} of ${step.TotalCount.toLocaleString()} done` : '',
@@ -6189,6 +6201,25 @@ const digiUser = (function () {
         const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
         keepNodePeriod(periodFilter, 'digi-node-jobs-period');
+        // The repeated runs as last read.
+        let seriesList = [];
+
+        // The wire name of UserNodeWorkflowSeriesParameter.
+        async function changeSeries(id, action, failure, say) {
+            say('');
+            const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/series/${action}`, { Id: id });
+            if (!answer.ok && answer.status !== 401) {
+                say(answer.status === 409 ? 'The repeated runs have already ended.' : failure);
+            }
+
+            await poll.refresh();
+        }
+
+        async function cancelSeries(id, name, say) {
+            if (window.confirm(`Cancel the repeated runs of "${name}"? The current run stops at once and no further one starts. What is stored already stays.`)) {
+                await changeSeries(id, 'cancel', 'The repeated runs could not be cancelled. Try again.', say);
+            }
+        }
 
         // A list of names is read when a job names an id that is not known yet, and only then.
         async function readNames(names, ids, route, property, nameOf) {
@@ -6235,7 +6266,7 @@ const digiUser = (function () {
 
             // What cannot be read now stays as it was; a service without repeated runs answers 404 and never had one.
             if (seriesResult.ok) {
-                showSeries(seriesResult.items);
+                seriesList = seriesResult.items || [];
             }
 
             const jobs = ((result.data && result.data.NodeJobs) || []).slice();
@@ -6365,6 +6396,22 @@ const digiUser = (function () {
                 await loadSetups();
             }
 
+            // While a series has a run going on, both are one row: the run's, which then also holds the series.
+            const merged = new Set();
+            for (const item of items) {
+                const series = item.isWorkflow && item.value.Status < 10
+                    ? seriesList.find(function (entry) { return entry.Status < 10 && entry.WorkflowId === item.value.Id; })
+                    : undefined;
+                item.series = series || null;
+                if (series) {
+                    merged.add(series.Id);
+                }
+            }
+
+            if (seriesRows) {
+                showSeries(seriesList.filter(function (series) { return !merged.has(series.Id); }));
+            }
+
             if (rows) {
                 rows.show(items, function (item) { return item.key; });
 
@@ -6409,7 +6456,8 @@ const digiUser = (function () {
             seriesElement.hidden = shown.length === 0;
         }
 
-        // One series of repeated runs (NodeWorkflowSeriesResult). Its runs are rows of the list below it.
+        // One series of repeated runs (NodeWorkflowSeriesResult) with no run going on in the list below: between two
+        // runs, after its end, or when the filters leave its run out.
         function createSeriesRow() {
             let series = {};
 
@@ -6437,30 +6485,17 @@ const digiUser = (function () {
                 refusal.hidden = !text;
             }
 
-            // The wire name of UserNodeWorkflowSeriesParameter.
-            async function change(action, failure) {
-                say('');
-                const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/series/${action}`, { Id: series.Id });
-                if (!answer.ok && answer.status !== 401) {
-                    say(answer.status === 409 ? 'The repeated runs have already ended.' : failure);
-                }
-
-                await poll.refresh();
-            }
-
             const menu = createNodeRowMenu(function () { });
             const stopItem = menu.add('Stop after this run', function () {
-                return change('stop', 'The repeated runs could not be stopped. Try again.');
+                return changeSeries(series.Id, 'stop', 'The repeated runs could not be stopped. Try again.', say);
             });
-            menu.add('Cancel now', async function () {
-                if (window.confirm(`Cancel the repeated runs of "${name.textContent}"? The current run stops at once and no further one starts. What is stored already stays.`)) {
-                    await change('cancel', 'The repeated runs could not be cancelled. Try again.');
-                }
+            menu.add('Cancel now', function () {
+                return cancelSeries(series.Id, name.textContent, say);
             });
 
             const pauseButton = createNodeIconButton('pause', 'Pause the repeated runs', async function () {
                 const isPaused = !!series.PausedAt;
-                await change(isPaused ? 'resume' : 'pause', `The repeated runs could not be ${isPaused ? 'resumed' : 'paused'}. Try again.`);
+                await changeSeries(series.Id, isPaused ? 'resume' : 'pause', `The repeated runs could not be ${isPaused ? 'resumed' : 'paused'}. Try again.`, say);
             }, 'digi-node-pause');
             let isPauseShown = false;
 
@@ -6800,6 +6835,8 @@ const digiUser = (function () {
 
         function createWorkflowRow() {
             let workflow = {};
+            // The series whose current run this is, or null.
+            let series = null;
             let details = null;
             // The repeat of a start that has no definite answer yet keeps its requestId.
             let pendingRun = null;
@@ -6813,9 +6850,12 @@ const digiUser = (function () {
             const trialBadge = createNodeElement('span', 'digi-node-badge');
             trialBadge.textContent = 'Trial';
             trialBadge.hidden = true;
+            const repeatBadge = createNodeElement('span', 'digi-node-badge');
+            repeatBadge.textContent = 'Repeats';
+            repeatBadge.hidden = true;
             const dot = createNodeElement('span', 'digi-node-dot');
             dot.setAttribute('aria-hidden', 'true');
-            title.append(name, trialBadge, badge, state);
+            title.append(name, repeatBadge, trialBadge, badge, state);
             const approval = createNodeApprovalCard('workflow', function () { poll.refresh(); });
 
             // What everything would need, asked for once per trial and only when its details are opened: an estimate
@@ -6962,11 +7002,25 @@ const digiUser = (function () {
 
                 await poll.refresh();
             });
+            // In the row of a series these two take the place of Cancel the run.
+            const stopItem = menu.add('Stop after this run', function () {
+                return changeSeries(series.Id, 'stop', 'The repeated runs could not be stopped. Try again.', say);
+            });
+            const cancelSeriesItem = menu.add('Cancel now', function () {
+                return cancelSeries(series.Id, name.textContent, say);
+            });
             const planNote = menu.addHint();
 
             // Beside the menu, in the column of Delete, which only an ended run has. What runs is never stopped by it.
             const pauseButton = createNodeIconButton('pause', 'Pause this run', async function () {
                 say('');
+                // Pause holds the whole series. A run that was paused on its own is resumed on its own.
+                if (series && (series.PausedAt || !workflow.PausedAt)) {
+                    const isHeld = !!series.PausedAt;
+                    await changeSeries(series.Id, isHeld ? 'resume' : 'pause', `The repeated runs could not be ${isHeld ? 'resumed' : 'paused'}. Try again.`, say);
+                    return;
+                }
+
                 const isPaused = !!workflow.PausedAt;
                 // The wire name of UserNodeWorkflowPauseParameter.
                 const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/${isPaused ? 'resume' : 'pause'}`, { Id: workflow.Id });
@@ -6979,14 +7033,15 @@ const digiUser = (function () {
             let isPauseShown = false;
 
             function showPause() {
-                pauseButton.hidden = workflow.Status !== 3;
-                const isPaused = !!workflow.PausedAt;
+                pauseButton.hidden = workflow.Status !== 3 && !series;
+                const isPaused = !!workflow.PausedAt || !!(series && series.PausedAt);
                 if (isPaused !== isPauseShown) {
                     isPauseShown = isPaused;
                     pauseButton.replaceChildren(createNodeIcon(isPaused ? 'resume' : 'pause'));
-                    pauseButton.title = isPaused ? 'Resume this run' : 'Pause this run';
-                    pauseButton.setAttribute('aria-label', pauseButton.title);
                 }
+
+                pauseButton.title = `${isPaused ? 'Resume' : 'Pause'} ${series ? 'the repeated runs' : 'this run'}`;
+                pauseButton.setAttribute('aria-label', pauseButton.title);
             }
 
             const deleteButton = createDeleteRunButton('workflows', function () { return workflow; }, function () {
@@ -7000,13 +7055,28 @@ const digiUser = (function () {
 
             function update(item) {
                 workflow = item.value;
+                series = item.series || null;
                 details = item.details || null;
                 row.setAttribute('data-workflow-id', workflow.Id || '');
-                dot.setAttribute('data-run', nodeWorkflowActivityDots[nodeWorkflowActivity(workflow, details)] || String(workflow.Status));
+                dot.setAttribute('data-run', series && series.PausedAt ? 'paused'
+                    : nodeWorkflowActivityDots[nodeWorkflowActivity(workflow, details)] || String(workflow.Status));
+                if (series) {
+                    row.setAttribute('data-series-id', series.Id || '');
+                } else {
+                    row.removeAttribute('data-series-id');
+                }
 
+                repeatBadge.hidden = !series;
                 const machineName = workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
                 name.textContent = nodeWorkflowTitle(workflow.Name, workflow.Version);
-                state.textContent = ['Workflow', machineName, nodeWorkflowStatusText(workflow, true, details), formatAge(workflow.CreatedAt)].join(' \u00b7 ');
+                state.textContent = [
+                    series ? `Run ${(series.RunCount || 0).toLocaleString()}` : '',
+                    'Workflow',
+                    machineName,
+                    series && series.PausedAt ? 'Paused' : nodeWorkflowStatusText(workflow, true, details),
+                    series && series.StoredCount > 0 ? `${series.StoredCount.toLocaleString()} stored` : '',
+                    formatAge(workflow.CreatedAt)
+                ].filter(Boolean).join(' \u00b7 ');
                 badge.textContent = nodeStartedByText(workflow);
                 badge.hidden = !badge.textContent;
                 approval.element.hidden = workflow.Status !== 6;
@@ -7024,7 +7094,9 @@ const digiUser = (function () {
                     numbers.textContent = value.text;
                 }
 
-                message.textContent = nodeWorkflowActivityMessage(workflow, details);
+                message.textContent = series && series.IsStopRequested ? 'No further run starts after this one.'
+                    : series && series.PausedAt ? 'Nothing new starts until you resume. A paused run must still end by its deadline.'
+                        : nodeWorkflowActivityMessage(workflow, details);
                 message.hidden = !message.textContent;
                 line.hidden = progress.hidden && message.hidden;
 
@@ -7032,7 +7104,9 @@ const digiUser = (function () {
                 menu.button.setAttribute('aria-label', `Actions for ${name.textContent}`);
                 saveItem.hidden = !isEnded;
                 // A waiting request is ended with Deny, on its card.
-                cancelItem.hidden = workflow.Status !== 3;
+                cancelItem.hidden = workflow.Status !== 3 || !!series;
+                stopItem.hidden = !series || !!series.IsStopRequested;
+                cancelSeriesItem.hidden = !series;
                 showPause();
                 // A trial is followed by "Run everything", never by a plain repeat.
                 rerunItem.hidden = workflow.IsTrial ? !isEnded : !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
