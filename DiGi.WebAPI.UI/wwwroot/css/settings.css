@@ -757,7 +757,7 @@
 
 /* --- Messages by level, as the tray's banners (Style_Border_Banner...): blue informs, amber warns, red is an error
    or a failure (DiGi.Maintenance "Coding - UI Styles.md"). --- */
-p.digi-message {
+:is(p, div).digi-message {
     margin: 0 0 0.75rem;
     padding: 0.625rem 1rem;
     border: 1px solid;
@@ -769,17 +769,22 @@ p.digi-message {
     font-weight: 600;
 }
 
-p.digi-message-info {
+.digi-message ul {
+    margin: 0.25rem 0 0;
+    padding-left: 1.25rem;
+}
+
+:is(p, div).digi-message-info {
     border-color: var(--primary-color, #0078d4);
     background: var(--primary-light, #e1f0fe);
 }
 
-p.digi-message-warning {
+:is(p, div).digi-message-warning {
     border-color: #f9a825;
     background: #fff8e1;
 }
 
-p.digi-message-error {
+:is(p, div).digi-message-error {
     border-color: var(--danger-color, #dc3545);
     background: #fdf0f1;
 }
@@ -924,9 +929,8 @@ p.digi-message-error {
     gap: 0.5rem;
     margin-bottom: 0.75rem;
     padding: 0.75rem 1rem;
-    border: 1px solid #f9a825;
+    border: 1px solid;
     border-radius: 8px;
-    background: #fff8e1;
     color: #333;
 }
 
@@ -1407,22 +1411,12 @@ p.digi-message-error {
     display: none;
 }
 
-.digi-node-warning {
+/* A remark at one field of a form: amber text, no panel. */
+.digi-node-parameter-note {
     margin: 0.25rem 0;
-    padding-left: 0.75rem;
-    border-left: 3px solid #b45309;
-    list-style: none;
+    color: #8a5a00;
     font-size: 0.875rem;
 }
-
-.digi-node-warning[hidden] {
-    display: none;
-}
-
-.digi-node-setup-notice {
-    margin-bottom: 0.75rem;
-}
-
 /* Export and import of the values of the run form. */
 .digi-node-run-files {
     display: flex;
@@ -1510,10 +1504,6 @@ p.digi-message-error {
     display: none;
 }
 
-.digi-node-parameter-marked {
-    padding-left: 0.5rem;
-    border-left: 3px solid #b45309;
-}
 
 .digi-node-setup-save {
     margin-top: 0.5rem;
@@ -2098,14 +2088,6 @@ p.digi-message-error {
     border-top: 1px solid var(--border-color-light, #e0e0e0);
 }
 
-.digi-ai-warning {
-    padding: 0.5rem 0.75rem;
-    border-left: 3px solid #b26a00;
-    background: var(--bg-table-zebra, #f0f0f0);
-    font-size: 0.9rem;
-}
-
-.digi-ai-warning[hidden],
 .digi-ai-actions[hidden] {
     display: none;
 }

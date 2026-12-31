@@ -2573,8 +2573,7 @@ const digiUser = (function () {
 
             modeSelect.value = String(saved.Mode);
             modeLabel.appendChild(modeSelect);
-            const warning = createNodeElement('p', 'digi-ai-warning');
-            warning.textContent = nodeAiWarningText;
+            const warning = createNodeMessage('warning', nodeAiWarningText);
 
             // The table of "Custom": every action with its three answers, the impossible ones disabled.
             const answers = Object.assign(nodeAiModeAnswers(saved.Mode === 4 ? 2 : saved.Mode),
@@ -3263,9 +3262,11 @@ const digiUser = (function () {
 
                 // Written only when it changed: the banners are a live region.
                 if (text.textContent !== message) {
-                    text.textContent = message;
+                    setNodeMessageText(text, message);
                 }
 
+                banner.classList.toggle('digi-message-warning', updateRequired);
+                banner.classList.toggle('digi-message-error', !updateRequired);
                 download.hidden = !updateRequired;
                 details.hidden = updateRequired;
             }
@@ -4404,7 +4405,7 @@ const digiUser = (function () {
 
         function mark(text) {
             element.classList.add('digi-node-parameter-marked');
-            const note = createNodeElement('p', 'digi-node-warning');
+            const note = createNodeElement('p', 'digi-node-parameter-note');
             note.textContent = text;
             element.appendChild(note);
         }
@@ -4815,11 +4816,16 @@ const digiUser = (function () {
     // what is the matter and stands out. The levels: DiGi.Maintenance "Coding - UI Styles.md".
     function createNodeMessage(level, text) {
         const message = createNodeElement('p', `digi-message digi-message-${level}`);
+        setNodeMessageText(message, text);
+        return message;
+    }
+
+    // The words of a message, the first sentence semibold; also for a panel whose words change.
+    function setNodeMessageText(message, text) {
         const end = text.indexOf('. ');
         const heading = document.createElement('strong');
         heading.textContent = end < 0 ? text : text.slice(0, end + 1);
-        message.append(heading, end < 0 ? '' : text.slice(end + 1));
-        return message;
+        message.replaceChildren(heading, end < 0 ? '' : text.slice(end + 1));
     }
 
     // How long a banner of each level stays, in milliseconds; 0 is until it is closed, so a failure cannot pass unread.
@@ -5228,7 +5234,7 @@ const digiUser = (function () {
         const note = createNodeElement('p', 'settings-field-hint');
         note.setAttribute('role', 'status');
         note.textContent = 'Loading\u2026';
-        const notice = createNodeElement('div', 'digi-node-warning');
+        const notice = createNodeElement('div', 'digi-message digi-message-warning');
         notice.hidden = true;
         const facts = createNodeElement('div', 'digi-node-job-facts');
         const errorElement = createNodeElement('p', 'digi-node-job-error text-danger');
@@ -5382,8 +5388,9 @@ const digiUser = (function () {
                 loaded = signature;
                 note.hidden = true;
                 showFacts(details.NodeJob, details.Measures);
-                notice.textContent = noticeOf(details.NodeJob, details).join(' ');
-                notice.hidden = !notice.textContent;
+                const noticeText = noticeOf(details.NodeJob, details).join(' ');
+                setNodeMessageText(notice, noticeText);
+                notice.hidden = !noticeText;
                 if (isFull) {
                     showParameters(details.NodeJob);
                     showLog(details.LogLines);
@@ -5674,7 +5681,7 @@ const digiUser = (function () {
         const note = createNodeElement('p', 'settings-field-hint');
         note.setAttribute('role', 'status');
         note.textContent = 'Loading\u2026';
-        const warning = createNodeElement('p', 'digi-node-warning');
+        const warning = createNodeElement('p', 'digi-message digi-message-warning');
         warning.hidden = true;
         const facts = createNodeElement('div', 'digi-node-job-facts');
         const estimateElement = createNodeElement('div', 'digi-node-estimate');
@@ -5726,8 +5733,9 @@ const digiUser = (function () {
         // A finished trial (25 §3.3): whether it succeeded, and what everything would need.
         async function showTrial(workflow, details) {
             const trial = trialOf(workflow, details);
-            warning.textContent = trial ? trial.warning : '';
-            warning.hidden = !warning.textContent;
+            const warningText = trial ? trial.warning : '';
+            setNodeMessageText(warning, warningText);
+            warning.hidden = !warningText;
             const lines = trial ? await trial.estimate : [];
             if (workflow !== current) {
                 return;
@@ -6991,21 +6999,28 @@ const digiUser = (function () {
             }
 
             messageElement.textContent = '';
-            messageElement.classList.toggle('text-danger', !!isError);
             if (!Array.isArray(lines)) {
                 messageElement.hidden = true;
                 showNodeBanner(isError ? 'error' : 'success', lines);
                 return;
             }
 
-            showNodeBanner(isError ? 'error' : 'info', 'Check the list by the Run button.');
-            for (const line of lines.filter(Boolean)) {
-                const paragraph = document.createElement('p');
-                paragraph.textContent = line;
-                messageElement.appendChild(paragraph);
+            // A list stays in the page, in one panel by the Run button.
+            const texts = lines.filter(Boolean);
+            messageElement.hidden = texts.length === 0;
+            if (texts.length === 0) {
+                return;
             }
 
-            messageElement.hidden = messageElement.childNodes.length === 0;
+            const panel = createNodeElement('div', `digi-message digi-message-${isError ? 'error' : 'info'}`);
+            setNodeMessageText(panel, texts[0]);
+            for (const line of texts.slice(1)) {
+                const paragraph = document.createElement('div');
+                paragraph.textContent = line;
+                panel.appendChild(paragraph);
+            }
+
+            messageElement.appendChild(panel);
         }
 
         // The verdict of one machine for the chosen script, or null while it is not known.
@@ -7653,22 +7668,22 @@ const digiUser = (function () {
                 return;
             }
 
-            showFormNotice(`Opened from the saved setup \u201c${item.NodeRunSetup.Name}\u201d. Check it, then run.`,
-                (item.Differences || []).map(function (difference) { return difference.Message; }).concat(unusedLines(unused)));
+            const lines = (item.Differences || []).map(function (difference) { return difference.Message; }).concat(unusedLines(unused));
+            const text = `Opened from the saved setup \u201c${item.NodeRunSetup.Name}\u201d. Check it, then run.`;
+            showFormNotice(lines.length > 1 ? `Check this setup before you run. ${text}` : text, lines);
         }
 
         function unusedLines(unused) {
             return (unused || []).length > 0 ? [`No longer used: ${unused.join(', ')}.`] : [];
         }
 
-        // What the form was filled from, above it, with what needs a look; nothing without a heading.
+        // What the form was filled from, above it, with what needs a look in one panel; nothing without a heading.
         function showFormNotice(text_Heading, lines, isError) {
             if (!setupNotice) {
                 return;
             }
 
             setupNotice.textContent = '';
-            setupNotice.classList.toggle('text-danger', !!isError);
             setupNotice.hidden = !text_Heading || lines.length === 0;
             if (!text_Heading) {
                 return;
@@ -7680,22 +7695,27 @@ const digiUser = (function () {
                 return;
             }
 
-            showNodeBanner('warning', 'Check the notes above the form.');
+            const level = isError ? 'error' : 'warning';
+            const panel = createNodeElement('div', `digi-message digi-message-${level}`);
+            setupNotice.appendChild(panel);
 
-            const heading = document.createElement('p');
-            heading.textContent = text_Heading;
-            setupNotice.appendChild(heading);
-
-            if (lines.length > 0) {
-                const list = createNodeElement('ul', 'digi-node-warning');
-                for (const text of lines) {
-                    const line = document.createElement('li');
-                    line.textContent = text;
-                    list.appendChild(line);
-                }
-
-                setupNotice.appendChild(list);
+            // A single note says what is the matter, so it leads; several follow the heading as a list.
+            if (lines.length === 1 && !isError) {
+                const note = document.createElement('strong');
+                note.textContent = lines[0];
+                panel.append(note, ` ${text_Heading}`);
+                return;
             }
+
+            panel.append(...createNodeMessage(level, text_Heading).childNodes);
+            const list = document.createElement('ul');
+            for (const text of lines) {
+                const line = document.createElement('li');
+                line.textContent = text;
+                list.appendChild(line);
+            }
+
+            panel.appendChild(list);
         }
 
         // Fills the run form with a setup: the newest version, its values, its machine, and marks on
@@ -7804,6 +7824,7 @@ const digiUser = (function () {
 
             if (content.errors.length > 0) {
                 showMessage(['The settings were not exported:'].concat(content.errors), true);
+                showNodeBanner('error', 'The settings were not exported. The reasons are by the Run button.');
                 return;
             }
 
