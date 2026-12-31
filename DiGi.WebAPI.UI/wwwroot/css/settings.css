@@ -1417,7 +1417,7 @@
     color: #8a5a00;
     font-size: 0.875rem;
 }
-/* Export and import of the values of the run form. */
+/* What fills the run form: a saved setup or a settings file. */
 .digi-node-run-files {
     display: flex;
     flex-wrap: wrap;
@@ -2285,8 +2285,22 @@
     min-height: 2.25rem;
 }
 
-.digi-node-run-save {
+/* Save and Export keep the left end of the run form's foot, Try and Run the right one. */
+.digi-node-run-export {
     margin-right: auto;
+}
+
+/* Room around the job list, which scrolls and would cut the outline of a focused row off. */
+#jobs .digi-node-scroll {
+    margin: 0 -6px;
+    padding: 6px;
+}
+
+/* The row of a run just started holds the focus. */
+.digi-node-job:focus {
+    outline: 2px solid var(--primary, #0078d4);
+    outline-offset: 4px;
+    border-radius: 4px;
 }
 
 .digi-node-run-save:has(.digi-node-setup-name:not([hidden])) {
@@ -2483,5 +2497,17 @@
     .digi-node-panel #jobs .digi-node-job-title > .digi-node-job-state {
         grid-column: 2 / -1;
         justify-self: start;
+    }
+}
+
+/* A saved setup in the Load dialog keeps its buttons beside its name on a phone too. */
+@media (max-width: 600px) {
+    .digi-node-panel .digi-node-setups-sheet .digi-node-job-head {
+        flex-wrap: nowrap;
+        align-items: flex-start;
+    }
+
+    .digi-node-panel .digi-node-setups-sheet .digi-node-job-head > .digi-node-row-actions {
+        flex: none;
     }
 }

@@ -6036,7 +6036,8 @@ const digiUser = (function () {
      * (the button that tries a few tiles), [data-role="run-submit"] (button), [data-role="run-save"]
      * (where Save goes), [data-role="run-setup"] (what differs of an opened setup), [data-role="run-reason"]
      * (why it is unavailable) and [data-role="run-message"] (the outcome).
-     * The saved setups (25 \u00a76) stand in [data-role="setups"], with [data-role="setups-empty"].
+     * The saved setups (25 \u00a76) stand in [data-role="setups"], with [data-role="setups-empty"] and
+     * [data-role="setups-message"], all in [data-role="setups-panel"]: [data-role="run-load"] shows that in a dialog.
      * Polls as 10 §2.3 asks: every 3 s while a job starts, runs or stops, every 10 s while jobs
      * only wait, every 30 s otherwise.
      *
@@ -6075,6 +6076,9 @@ const digiUser = (function () {
         // The parameters typed, not the choice of a script: that is made again at once.
         const markRunSaved = [parametersElement, jsonElement].filter(Boolean).map(trackUnsavedInput);
         const setupsEmptyElement = section.querySelector('[data-role="setups-empty"]');
+        const setupsPanel = section.querySelector('[data-role="setups-panel"]');
+        const setupsMessageElement = section.querySelector('[data-role="setups-message"]');
+        const loadButton = section.querySelector('[data-role="run-load"]');
 
         // The results map page of the host (25 \u00a75); empty where the host has none.
         const resultsMapElement = section.querySelector('[data-role="results-map"]');
@@ -6416,7 +6420,7 @@ const digiUser = (function () {
             sheet.body.appendChild(createNodeSetupSaver(context, source, function (name) {
                 sheet.close();
                 if (name) {
-                    say(`Saved as setup \u201c${name}\u201d. Find it under Run.`);
+                    say(`Saved as setup \u201c${name}\u201d. Load it on the Run tab.`);
                 }
             }));
             sheet.body.querySelector('input').focus();
@@ -7608,13 +7612,12 @@ const digiUser = (function () {
 
             if (result.ok) {
                 markRunSaved.forEach(function (markSaved) { markSaved(); });
-                showMessage(`${trial ? 'Trial started.' : definition ? 'Workflow started.' : 'Job created.'} Follow it under Jobs.`, false);
                 if (body.SetupId) {
                     openedSetup = null;
                     showSetupNotice(null);
                 }
 
-                await poll.refresh();
+                await focusRun(definition ? 'workflow' : 'job', result.data && result.data.Id);
                 if (body.SetupId) {
                     await loadSetups();
                 }
@@ -7629,6 +7632,76 @@ const digiUser = (function () {
             }
         }
 
+        // After a run was started here: the Jobs tab, with the new run open, in view and focused.
+        async function focusRun(kind, id) {
+            if (!listElement) {
+                return;
+            }
+
+            // A status that would leave the new run out is taken back.
+            if (statusFilter && statusFilter.value !== 'active') {
+                statusFilter.value = '';
+            }
+
+            revealNodeTab(listElement);
+            await poll.refresh();
+            const row = rows && id ? rows.get(`${kind}:${id}`) : null;
+            if (!row) {
+                return;
+            }
+
+            row.open();
+            row.element.tabIndex = -1;
+            row.element.addEventListener('blur', function () { row.element.removeAttribute('tabindex'); }, { once: true });
+            row.element.focus({ preventScroll: true });
+            row.element.scrollIntoView({ block: 'center' });
+        }
+
+        // The dialog Load opens, around the list of saved setups; null while it is closed.
+        let setupsSheet = null;
+
+        // What went wrong stands in the dialog: a banner of the page would stay behind it.
+        function showSetupsMessage(text) {
+            if (!setupsMessageElement) {
+                return;
+            }
+
+            setupsMessageElement.textContent = '';
+            setupsMessageElement.hidden = !text;
+            if (text) {
+                setupsMessageElement.appendChild(createNodeMessage('error', text));
+            }
+        }
+
+        function openSetups() {
+            if (!setupsPanel || setupsSheet) {
+                return;
+            }
+
+            const home = setupsPanel.parentElement;
+            showSetupsMessage('');
+            setupsSheet = openNodeDialog(section, 'Load a saved setup', 'digi-node-setups-sheet', function () {
+                setupsSheet = null;
+                setupsPanel.hidden = true;
+                home.appendChild(setupsPanel);
+            });
+            setupsSheet.state.textContent = 'Play starts a setup at once. Open fills the form.';
+            setupsPanel.hidden = false;
+            setupsSheet.body.appendChild(setupsPanel);
+            // The ages and the last results of the list are those of now.
+            loadSetups();
+        }
+
+        function closeSetups() {
+            if (setupsSheet) {
+                setupsSheet.close();
+            }
+        }
+
+        if (loadButton) {
+            loadButton.addEventListener('click', openSetups);
+        }
+
         // The saved setups (25 §6).
         const setupRows = setupsElement ? createNodeRows(setupsElement, createSetupRow) : null;
 
@@ -7639,9 +7712,10 @@ const digiUser = (function () {
 
             const result = await fetchNodeJson(`${baseUrl()}/user/nodes/setups`);
             if (!result.ok || !result.data) {
-                // A service without setups has no card.
-                if (result.status === 404) {
-                    setupsElement.closest('section').hidden = true;
+                // A service without setups has nothing to load.
+                if (result.status === 404 && loadButton) {
+                    closeSetups();
+                    loadButton.hidden = true;
                 }
 
                 return;
@@ -7733,6 +7807,8 @@ const digiUser = (function () {
 
             openedSetup = { id: setup.Id, value: value };
             showSetupNotice(item, unused);
+            // Before the form takes the focus: a closing dialog gives it back to Load.
+            closeSetups();
             revealRunForm();
             return true;
         }
@@ -7982,8 +8058,12 @@ const digiUser = (function () {
             const planNote = createNodeElement('p', 'digi-node-reason');
             planNote.hidden = true;
 
-            function say(text, isDone) {
-                showNodeBanner(isDone ? 'success' : 'error', text);
+            function say(text) {
+                if (setupsSheet) {
+                    showSetupsMessage(text);
+                } else {
+                    showNodeBanner('error', text);
+                }
             }
 
             function open() {
@@ -8013,14 +8093,15 @@ const digiUser = (function () {
                 }
 
                 body.RequestId = pendingSetupRun.requestId;
+                showSetupsMessage('');
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/${setup.WorkflowName ? 'workflows' : 'jobs'}`, body);
                 if (result.ok || (result.status >= 400 && result.status < 500)) {
                     pendingSetupRun = null;
                 }
 
                 if (result.ok) {
-                    say('Started. Follow it under Jobs.', true);
-                    await poll.refresh();
+                    closeSetups();
+                    await focusRun(setup.WorkflowName ? 'workflow' : 'job', result.data && result.data.Id);
                     await loadSetups();
                     return;
                 }
