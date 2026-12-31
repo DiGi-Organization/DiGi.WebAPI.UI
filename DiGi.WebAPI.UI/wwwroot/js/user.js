@@ -6190,9 +6190,14 @@ const digiUser = (function () {
         }
 
         // Removes an ended job or workflow for good (05 §5). The server says what has ended.
-        function createDeleteRunButton(kind, current, question, say) {
+        // instead: what a row does in place of deleting a run; it answers true when it did.
+        function createDeleteRunButton(kind, current, question, say, instead) {
             return createNodeIconButton('trash', 'Delete this run', async function () {
                 say('');
+                if (instead && await instead()) {
+                    return;
+                }
+
                 const run = current();
                 if (!window.confirm(question(run))) {
                     return;
@@ -7013,24 +7018,23 @@ const digiUser = (function () {
                 pauseButton.setAttribute('aria-label', pauseButton.title);
             }
 
+            // One Delete for both: the row of an ended series takes it off the list, while its runs stay.
             const deleteButton = createDeleteRunButton('workflows', function () { return workflow; }, function () {
                 return `Delete this run of "${name.textContent}"? Its logs, results and files are removed for good, also files you marked Keep. Results already stored in the shared data stay. This cannot be undone.`;
-            }, say);
-
-            // In the column of Delete: an ended series leaves the list, while its runs stay.
-            const removeButton = createNodeIconButton('trash', 'Remove from the list', async function () {
-                say('');
-                const id = series.Id;
-                if (!window.confirm(`Remove the repeated runs of "${name.textContent}" from the list? Their runs, results and what is stored stay.`)) {
-                    return;
+            }, say, async function () {
+                if (!isSeriesRow) {
+                    return false;
                 }
 
-                await changeSeries(id, 'remove', 'The repeated runs could not be removed. Try again later.', say);
-            }, 'digi-node-delete');
-            removeButton.hidden = true;
+                if (window.confirm(`Remove the repeated runs of "${name.textContent}" from the list? Their runs, results and what is stored stay.`)) {
+                    await changeSeries(series.Id, 'remove', 'The repeated runs could not be removed. Try again later.', say);
+                }
+
+                return true;
+            });
 
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(menu.element, pauseButton, deleteButton, removeButton, toggle.element);
+            actions.append(menu.element, pauseButton, deleteButton, toggle.element);
             head.append(dot, title, actions);
             row.append(head, line, approval.element, refusal, panel.element);
 
@@ -7113,8 +7117,9 @@ const digiUser = (function () {
                     : workflow.IsTrial ? !isEnded : !(workflow.Status === 11 || workflow.Status === 12 || (workflow.Status === 10 && workflow.FailedCount > 0));
                 rerunItem.textContent = workflow.IsTrial ? 'Run everything' : workflow.FailedCount > 0 ? 'Run missing' : 'Run again';
                 setNodePlanReason(rerunItem, planNote, rerunItem.hidden ? '' : choicePlanText(`workflow:${workflow.Name}@${workflow.Version}`));
-                deleteButton.hidden = isSeriesRow || !isEnded;
-                removeButton.hidden = !isSeriesEnded;
+                deleteButton.hidden = !isEnded;
+                deleteButton.title = isSeriesRow ? 'Remove from the list' : 'Delete this run';
+                deleteButton.setAttribute('aria-label', deleteButton.title);
                 trialBadge.hidden = !workflow.IsTrial;
                 if (resultsMapUrl && workflow.Id) {
                     mapLink.href = `${resultsMapUrl}?id=${encodeURIComponent(workflow.Id)}`;
