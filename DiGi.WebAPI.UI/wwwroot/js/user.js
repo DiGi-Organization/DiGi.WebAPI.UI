@@ -1656,7 +1656,8 @@ const digiUser = (function () {
         36: 'the parameters were refused',
         37: 'the server\u2019s check disagreed with the results',
         38: 'the weather file of this area may not be passed on',
-        39: 'the buildings of the chosen counties are nearest to different weather stations'
+        39: 'the buildings of the chosen counties are nearest to different weather stations',
+        40: 'the image service did not answer'
     };
 
     // The marks of a fit verdict (the server's NodeFit): fits, below recommended, below a minimum.
@@ -1720,7 +1721,7 @@ const digiUser = (function () {
      * The request is aborted after 10 seconds, so a broken link never pins a poll (10 §2.3).
      *
      * @param {string} url - The address to read.
-     * @returns {Promise<{ok: boolean, status: number, data: Object|null}>} Whether it answered, the status, and the parsed single object.
+     * @returns {Promise<{ok: boolean, status: number, data: Object|null, items: (Object[]|undefined)}>} Whether it answered, the status, the parsed single object, and every object of a route that answers a list.
      */
     async function fetchNodeJson(url) {
         const controller = new AbortController();
@@ -1732,7 +1733,8 @@ const digiUser = (function () {
                 return { ok: false, status: response.status, data: null };
             }
 
-            return { ok: true, status: response.status, data: firstItem(await response.json()) };
+            const data = await response.json();
+            return { ok: true, status: response.status, data: firstItem(data), items: Array.isArray(data) ? data : [data] };
         } catch (error) {
             console.error('Error reading the Nodes tab:', error);
             return { ok: false, status: 0, data: null };
@@ -6067,6 +6069,8 @@ const digiUser = (function () {
         const messageElement = section.querySelector('[data-role="run-message"]');
         const estimateElement = section.querySelector('[data-role="run-estimate"]');
         const trialButton = section.querySelector('[data-role="run-trial"]');
+        const repeatField = section.querySelector('[data-role="run-repeat-field"]');
+        const repeatBox = section.querySelector('[data-role="run-repeat"]');
         const saveElement = section.querySelector('[data-role="run-save"]');
         const exportButton = section.querySelector('[data-role="run-export"]');
         const importButton = section.querySelector('[data-role="run-import"]');
@@ -6180,6 +6184,8 @@ const digiUser = (function () {
             }, 'digi-node-delete');
         }
 
+        const seriesElement = section.querySelector('[data-role="series"]');
+        const seriesRows = seriesElement ? createNodeRows(seriesElement, createSeriesRow) : null;
         const rows = listElement ? createNodeRows(listElement, function (item) { return item.isWorkflow ? createWorkflowRow() : createJobRow(); }) : null;
         const poll = createNodePoll(section, 10 * 1000, load);
         keepNodePeriod(periodFilter, 'digi-node-jobs-period');
@@ -6216,14 +6222,20 @@ const digiUser = (function () {
 
             // A job of a workflow stands in the workflow's row, so only the other jobs are asked for.
             const take = takeCount;
-            const [result, workflowResult] = await Promise.all([
+            const [result, workflowResult, seriesResult] = await Promise.all([
                 fetchNodeJson(`${baseUrl()}/user/nodes/jobs?take=${take}&standalone=true`),
-                fetchNodeJson(`${baseUrl()}/user/nodes/workflows?take=${take}`)
+                fetchNodeJson(`${baseUrl()}/user/nodes/workflows?take=${take}`),
+                seriesRows ? fetchNodeJson(`${baseUrl()}/user/nodes/workflows/series?take=20`) : Promise.resolve({ ok: false, status: 404, data: null })
             ]);
 
             // A service without workflows answers 404: the jobs are shown all the same.
             if (!result.ok || (!workflowResult.ok && workflowResult.status !== 404)) {
                 return null;
+            }
+
+            // What cannot be read now stays as it was; a service without repeated runs answers 404 and never had one.
+            if (seriesResult.ok) {
+                showSeries(seriesResult.items);
             }
 
             const jobs = ((result.data && result.data.NodeJobs) || []).slice();
@@ -6386,6 +6398,119 @@ const digiUser = (function () {
             }) || workflows.some(function (workflow) { return workflow.Status === 3 || workflow.Status === 6; });
 
             return active ? 3 * 1000 : (waiting ? 10 * 1000 : 30 * 1000);
+        }
+
+        // The repeated runs that go on, and for a day those that ended, so that nobody misses why.
+        function showSeries(list) {
+            const shown = (list || []).filter(function (series) {
+                return series.Status < 10 || Date.now() - (Date.parse(series.FinishedAt || '') || 0) < 24 * 60 * 60 * 1000;
+            });
+            seriesRows.show(shown, function (series) { return series.Id; });
+            seriesElement.hidden = shown.length === 0;
+        }
+
+        // One series of repeated runs (NodeWorkflowSeriesResult). Its runs are rows of the list below it.
+        function createSeriesRow() {
+            let series = {};
+
+            const row = createNodeElement('div', 'digi-node-job');
+            const head = createNodeElement('div', 'digi-node-job-head');
+            const dot = createNodeElement('span', 'digi-node-dot');
+            dot.setAttribute('aria-hidden', 'true');
+            const title = createNodeElement('span', 'digi-node-job-title');
+            const name = createNodeElement('span', 'digi-node-name');
+            const badge = createNodeElement('span', 'digi-node-badge');
+            badge.textContent = 'Repeats';
+            const state = createNodeElement('span', 'digi-node-job-state');
+            title.append(name, badge, state);
+
+            const line = createNodeElement('div', 'digi-node-job-line');
+            const message = createNodeElement('div', 'digi-node-job-message');
+            line.appendChild(message);
+
+            const refusal = createNodeElement('p', 'digi-node-reason');
+            refusal.setAttribute('role', 'status');
+            refusal.hidden = true;
+
+            function say(text) {
+                refusal.textContent = text;
+                refusal.hidden = !text;
+            }
+
+            // The wire name of UserNodeWorkflowSeriesParameter.
+            async function change(action, failure) {
+                say('');
+                const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/series/${action}`, { Id: series.Id });
+                if (!answer.ok && answer.status !== 401) {
+                    say(answer.status === 409 ? 'The repeated runs have already ended.' : failure);
+                }
+
+                await poll.refresh();
+            }
+
+            const menu = createNodeRowMenu(function () { });
+            const stopItem = menu.add('Stop after this run', function () {
+                return change('stop', 'The repeated runs could not be stopped. Try again.');
+            });
+            menu.add('Cancel now', async function () {
+                if (window.confirm(`Cancel the repeated runs of "${name.textContent}"? The current run stops at once and no further one starts. What is stored already stays.`)) {
+                    await change('cancel', 'The repeated runs could not be cancelled. Try again.');
+                }
+            });
+
+            const pauseButton = createNodeIconButton('pause', 'Pause the repeated runs', async function () {
+                const isPaused = !!series.PausedAt;
+                await change(isPaused ? 'resume' : 'pause', `The repeated runs could not be ${isPaused ? 'resumed' : 'paused'}. Try again.`);
+            }, 'digi-node-pause');
+            let isPauseShown = false;
+
+            const actions = createNodeElement('span', 'digi-node-row-actions');
+            actions.append(menu.element, pauseButton);
+            head.append(dot, title, actions);
+            row.append(head, line, refusal);
+
+            function update(value) {
+                series = value;
+                row.setAttribute('data-series-id', series.Id || '');
+                name.textContent = nodeWorkflowTitle(series.Name, series.Version);
+
+                const isEnded = series.Status >= 10;
+                const isPaused = !isEnded && !!series.PausedAt;
+                const isRunning = !!series.WorkflowId && series.WorkflowStatus < 10;
+                const next = isEnded || isRunning ? NaN : Date.parse(series.NextRunAt || '');
+                const isDelayed = !isPaused && next > Date.now() + 60 * 1000;
+                dot.setAttribute('data-run', isEnded ? String(series.Status) : isPaused ? 'paused' : isDelayed ? '1' : '3');
+
+                const reason = series.Status === 11 ? nodeJobReasonTexts[series.Reason] : '';
+                const status = isEnded ? `${series.Status === 10 ? 'Finished' : nodeWorkflowStatusTexts[series.Status] || 'Ended'}${reason ? ` (${reason})` : ''}`
+                    : isPaused ? 'Paused' : isDelayed ? 'Waiting' : 'Running';
+                const runCount = series.RunCount || 0;
+                state.textContent = [
+                    isEnded ? `${runCount.toLocaleString()} ${runCount === 1 ? 'run' : 'runs'}` : `Run ${runCount.toLocaleString()}`,
+                    status,
+                    series.StoredCount > 0 ? `${series.StoredCount.toLocaleString()} stored` : '',
+                    formatAge(isEnded ? series.FinishedAt : series.CreatedAt)
+                ].filter(Boolean).join(' \u00b7 ');
+
+                message.textContent = isEnded ? ''
+                    : series.IsStopRequested ? 'No further run starts after this one.'
+                        : isPaused ? 'Nothing new starts until you resume. A paused run must still end by its deadline.'
+                            : isDelayed ? `${series.FailureCount > 0 ? 'The last run failed. ' : ''}The next run starts at ${new Date(next).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : '';
+                line.hidden = !message.textContent;
+
+                menu.element.hidden = isEnded;
+                menu.button.setAttribute('aria-label', `Actions for the repeated runs of ${name.textContent}`);
+                stopItem.hidden = !!series.IsStopRequested;
+                pauseButton.hidden = isEnded;
+                if (isPaused !== isPauseShown) {
+                    isPauseShown = isPaused;
+                    pauseButton.replaceChildren(createNodeIcon(isPaused ? 'resume' : 'pause'));
+                    pauseButton.title = isPaused ? 'Resume the repeated runs' : 'Pause the repeated runs';
+                    pauseButton.setAttribute('aria-label', pauseButton.title);
+                }
+            }
+
+            return { element: row, update: update };
         }
 
         // The three dots of a row, and the Details dialog they open. createDetails builds the content; read answers what
@@ -7098,7 +7223,8 @@ const digiUser = (function () {
                 trialButton.hidden = !isTrialable;
                 setNodeDisabledReason(trialButton, null, reason);
                 if (!reason) {
-                    trialButton.title = trialElementCount === 1 ? 'Try 1 tile first' : `Try ${trialElementCount || 'a few'} tiles first`;
+                    const noun = (choice.definition.Steps || []).some(function (step) { return step.PackageName === 'server.gis.buildingtiles'; }) ? 'tile' : 'part';
+                    trialButton.title = trialElementCount === 1 ? `Try 1 ${noun} first` : `Try ${trialElementCount || 'a few'} ${noun}s first`;
                 }
             }
 
@@ -7324,6 +7450,12 @@ const digiUser = (function () {
             if (requirementsElement) {
                 requirementsElement.textContent = definition ? nodeWorkflowStepsText(definition) : nodeRequirementsText(manifest.Requirements);
                 requirementsElement.hidden = !requirementsElement.textContent;
+            }
+
+            // Ticked for each workflow anew: its work is meant to go on until nothing is left.
+            if (repeatField && repeatBox) {
+                repeatField.hidden = !(definition && definition.Repeatable);
+                repeatBox.checked = !repeatField.hidden;
             }
 
             showMessage('');
@@ -7572,7 +7704,7 @@ const digiUser = (function () {
             }
 
             // The wire names of the upstream's NodeJobCreateRequest (PackageId, InputJson) and
-            // NodeWorkflowCreateRequest (Name, Version, ParametersJson, Trial), both with Target,
+            // NodeWorkflowCreateRequest (Name, Version, ParametersJson, Trial, Repeat), both with Target,
             // NodeId, RequestId, SetupId and SetupConfirmed; the inputs travel as JSON text.
             const definition = content.definition;
             const body = definition
@@ -7581,6 +7713,11 @@ const digiUser = (function () {
 
             if (content.target === 1) {
                 body.NodeId = content.nodeId;
+            }
+
+            // A trial is never repeated.
+            if (!trial && repeatField && repeatBox && !repeatField.hidden && repeatBox.checked) {
+                body.Repeat = true;
             }
 
             if (trial) {
