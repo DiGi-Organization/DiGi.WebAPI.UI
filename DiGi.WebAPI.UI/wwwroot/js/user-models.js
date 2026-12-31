@@ -238,7 +238,7 @@
 
         const signInLink = function () {
             const link = element('a', '', 'Sign in again');
-            link.href = `${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+            link.href = digiUser.signInUrl('fresh');
             return link;
         };
 
@@ -924,6 +924,9 @@
             newKeyInput.value = '';
             keyRow = null;
         });
+
+        // A key typed and not sent yet: the dialogs forget it when they close, so it counts only while one is open.
+        digiUser.registerUnsavedWork(function () { return !!(keyInput.value || newKeyInput.value); });
 
         limitForm.addEventListener('submit', function (event) {
             event.preventDefault();

@@ -1,0 +1,83 @@
+/* What a page says when the visitor's session ends or a log out fails (showSessionNotice of user.js). It has its own file
+   because it can appear on every page of a site, not only on the settings pages. Colours: DiGi.Maintenance
+   "Coding - UI Styles.md". */
+
+.digi-session-notice {
+    position: fixed;
+    top: 5rem;
+    left: 50%;
+    /* Above every layer of a host; the drawing dialog of the GIS site, at 2000, is the highest. */
+    z-index: 2100;
+
+    /* Seen also while the page is hidden until its session is checked. */
+    visibility: visible;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    box-sizing: border-box;
+    width: min(38rem, calc(100vw - 1.5rem));
+    padding: 0.625rem 1rem;
+    border: 1px solid;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    color: var(--text-dark, #333);
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+    transform: translateX(-50%);
+}
+
+/* The reason above the sign-in form (LoginNotice), an information message. */
+.digi-session-reason {
+    margin: 0 0 1rem;
+    padding: 0.625rem 1rem;
+    border: 1px solid var(--primary-color, #0078d4);
+    border-radius: 8px;
+    background: var(--primary-light, #e1f0fe);
+    color: var(--text-dark, #333);
+    text-align: left;
+}
+
+.digi-session-notice-warning {
+    border-color: #f9a825;
+    background: #fff8e1;
+}
+
+.digi-session-notice-error {
+    border-color: var(--danger-color, #dc3545);
+    background: #fdf0f1;
+}
+
+.digi-session-notice-text {
+    flex: 1 1 14rem;
+}
+
+.digi-session-notice-text strong {
+    font-weight: 600;
+}
+
+.digi-session-notice a {
+    color: var(--primary-hover, #005a9e);
+    font-weight: 600;
+}
+
+.digi-session-notice button {
+    padding: 0.25rem 0.5rem;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #555;
+    font: inherit;
+    cursor: pointer;
+}
+
+.digi-session-notice button:hover {
+    background: rgba(0, 0, 0, 0.08);
+    color: #111;
+}
+
+.digi-session-notice a:focus-visible,
+.digi-session-notice button:focus-visible {
+    outline: 2px solid var(--primary-color, #0078d4);
+    outline-offset: 2px;
+}

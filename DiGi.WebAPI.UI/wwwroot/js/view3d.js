@@ -57,6 +57,8 @@ let summary = null;
 let selectedReferences = [];
 let busy = false;
 let mode = 'edit';
+// The objects as they were last loaded into an empty document or exported as a whole.
+let savedObjects = '[]';
 
 const terminal = GltfStatusTerminal.attach(container, { commandLine: true });
 const registry = createEditRegistry();
@@ -94,6 +96,14 @@ session.document.addEventListener('change', () => {
     clearButton.disabled = busy;
 });
 
+// Log out leaves the page and asks first while the drawing differs from what was loaded or exported (user.js). The
+// objects are compared, not the undo history: an edit that was undone loses nothing, an exported one is still undoable.
+digiUser.registerUnsavedWork(() => mode === 'edit' && JSON.stringify(session.document.objects) !== savedObjects);
+
+function markSaved() {
+    savedObjects = JSON.stringify(session.document.objects);
+}
+
 // --- Modes ---
 
 function hasViewState(view3D) {
@@ -109,6 +119,7 @@ async function enterEditMode(view3D, reason) {
     viewer = new GltfViewer(container, null, null);
     session.attachViewer(viewer);
     session.document.setView3D(view3D);
+    markSaved();
     applyMode();
     loader.hidden = view3D.Objects.length === 0;
     try {
@@ -359,6 +370,9 @@ function openExportMenu() {
         entry.addEventListener('click', () => {
             closeExportMenu();
             download(item.value(), item.file);
+            if (!item.selection) {
+                markSaved();
+            }
             reportStatus(`Exported ${item.file}`);
         });
         exportMenu.appendChild(entry);

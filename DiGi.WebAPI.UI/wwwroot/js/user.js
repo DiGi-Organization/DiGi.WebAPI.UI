@@ -6,6 +6,7 @@
  * gis-user-menu, gis-user-name, gis-user-email, gis-user-logout), its sign-in view the form ones
  * (gis-login-error, gis-login-submit) and its settings view the settings ones (gis-settings-email,
  * gis-settings-status, gis-settings-submit).
+ * A page that needs a session carries data-digi-session="required"; the layout links css/session.css.
  *
  * The session token is not here, and cannot be: it lives in an HttpOnly cookie written by this
  * application's server, so every function below asks this application's own /user endpoints and lets the
@@ -26,23 +27,25 @@ const digiUser = (function () {
     /**
      * Whether the header is currently showing a signed-in visitor.
      *
-     * Read off the header the server rendered rather than guessed at in script - the page cannot see the
-     * cookie that decides it.
+     * Read off what the server rendered rather than guessed at in script - the page cannot see the cookie that
+     * decides it. A page that needs a session was rendered for one, also when it shows no header.
      *
      * @returns {boolean} True when a session is being shown.
      */
     function isLoggedIn() {
         const toggle = document.getElementById('gis-user-toggle');
-        return !!toggle && !toggle.hidden;
+        return !sessionEnded && (isSessionRequired() || (!!toggle && !toggle.hidden));
     }
 
     /**
-     * Swaps the header back to its signed-out form.
+     * Shows the header in its signed-in or its signed-out form.
      *
      * Both forms are rendered by the layout with one of them hidden, so this only changes which is visible
      * and never builds markup.
+     *
+     * @param {boolean} signedIn - Which form to show.
      */
-    function signOut() {
+    function showHeader(signedIn) {
         const login = document.getElementById('gis-user-login');
         const toggle = document.getElementById('gis-user-toggle');
         const menu = document.getElementById('gis-user-menu');
@@ -52,15 +55,243 @@ const digiUser = (function () {
         }
 
         if (toggle) {
-            toggle.hidden = true;
+            toggle.hidden = !signedIn;
             toggle.setAttribute('aria-expanded', 'false');
         }
 
         if (login) {
-            login.hidden = false;
+            login.hidden = signedIn;
+        }
+    }
+
+    // The session as this page knows it. Ended is not final: signing in again in another tab resumes the page.
+    let sessionEnded = false;
+    let loggingOut = false;
+    let refreshing = null;
+    let sessionEmail = null;
+    let pendingSaves = 0;
+    const unsavedWorkCallbacks = [];
+
+    // Tells the other tabs of this site. Missing in an old browser: those tabs then find out with their next request.
+    const sessionChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('digi-session') : null;
+
+    function announceSession(state) {
+        if (sessionChannel) {
+            sessionChannel.postMessage(state);
+        }
+    }
+
+    /**
+     * Whether this page needs a session: the server marked it when it checked the session for it
+     * (Modify.RequireSessionAsync), on the body of the layout or on the page's own content.
+     *
+     * @returns {boolean} True for a page nobody signed out may see.
+     */
+    function isSessionRequired() {
+        return document.querySelector('[data-digi-session="required"]') !== null;
+    }
+
+    /**
+     * Registers a question asked before this page is left because the session ended or the visitor logs out:
+     * whether it holds work that would be lost.
+     *
+     * @param {function(): boolean} callback - Answers true while there is unsaved work.
+     */
+    function registerUnsavedWork(callback) {
+        unsavedWorkCallbacks.push(callback);
+    }
+
+    function hasUnsavedWork() {
+        return pendingSaves > 0 || unsavedWorkCallbacks.some(function (callback) {
+            try {
+                return !!callback();
+            } catch (error) {
+                // Not knowing counts as unsaved: a page left open costs less than lost work.
+                console.error('Error checking for unsaved work:', error);
+                return true;
+            }
+        });
+    }
+
+    /**
+     * Registers what is typed into a form as unsaved work.
+     *
+     * @param {HTMLElement} element - The form, or the part of it that counts.
+     * @returns {function()} To be called when the values were saved.
+     */
+    function trackUnsavedInput(element) {
+        let changed = false;
+        element.addEventListener('input', function () { changed = true; });
+        registerUnsavedWork(function () { return changed; });
+        return function () { changed = false; };
+    }
+
+    /**
+     * The address of the sign-in page that returns to this page, its query and its hash - the open tab - included.
+     *
+     * @param {string} [reason] - Why, one of SignInReason of the server: 'ended', or 'fresh' when the session is good but an action needs a recent sign-in.
+     * @returns {string} The address.
+     */
+    function signInUrl(reason) {
+        const returnUrl = window.location.pathname + window.location.search + window.location.hash;
+        return `${baseUrl()}/login?returnUrl=${encodeURIComponent(returnUrl)}${reason ? `&reason=${reason}` : ''}`;
+    }
+
+    /**
+     * Leaves this page for the sign-in page, which returns here.
+     *
+     * @param {string} [reason] - See signInUrl; 'ended' when not given.
+     */
+    function signInAgain(reason) {
+        window.location.assign(signInUrl(reason || 'ended'));
+    }
+
+    let sessionNotice = null;
+
+    function hideSessionNotice() {
+        if (sessionNotice) {
+            sessionNotice.remove();
+            sessionNotice = null;
+        }
+    }
+
+    /**
+     * Shows a lasting message about the session, the only one at a time. Styles: wwwroot/css/session.css.
+     *
+     * @param {string} level - 'warning' (the session ended) or 'error' (a log out failed).
+     * @param {string} heading - The first sentence, which stands out.
+     * @param {string} text - The rest.
+     * @param {HTMLElement|null} action - A link that resolves it.
+     * @param {boolean} closable - Whether the visitor may close it.
+     */
+    function showSessionNotice(level, heading, text, action, closable) {
+        hideSessionNotice();
+
+        const notice = document.createElement('div');
+        notice.className = `digi-session-notice digi-session-notice-${level}`;
+        notice.setAttribute('role', level === 'error' ? 'alert' : 'status');
+
+        const content = document.createElement('span');
+        content.className = 'digi-session-notice-text';
+        const strong = document.createElement('strong');
+        strong.textContent = heading;
+        content.append(strong, text ? ` ${text}` : '');
+        notice.appendChild(content);
+
+        if (action) {
+            notice.appendChild(action);
         }
 
-        document.dispatchEvent(new CustomEvent('digi:signed-out'));
+        if (closable) {
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.textContent = 'Close';
+            close.addEventListener('click', hideSessionNotice);
+            notice.appendChild(close);
+        }
+
+        // Everything outside an open modal dialog is inert and covered, so the notice goes into the dialog and
+        // moves back to the page when that closes.
+        const dialog = document.querySelector('dialog:modal');
+        (dialog || document.body).appendChild(notice);
+        if (dialog) {
+            dialog.addEventListener('close', function () {
+                if (sessionNotice === notice) {
+                    document.body.appendChild(notice);
+                }
+            }, { once: true });
+        }
+
+        sessionNotice = notice;
+    }
+
+    function createSessionLink(text, href) {
+        const link = document.createElement('a');
+        link.textContent = text;
+        link.href = href;
+        return link;
+    }
+
+    /**
+     * What an ended session does to the page: one that needs a session is left for the sign-in page, unless it
+     * holds unsaved work; that one and every public page stay, and say so.
+     */
+    function leaveOrNotify() {
+        const unsaved = hasUnsavedWork();
+        if (isSessionRequired() && !unsaved) {
+            // Replaced, not added: Back must not return to a page that only leads here again.
+            window.location.replace(signInUrl('ended'));
+            return;
+        }
+
+        const link = createSessionLink('Log in again', signInUrl('ended'));
+        if (unsaved) {
+            link.target = '_blank';
+            link.rel = 'noopener';
+        }
+
+        showSessionNotice('warning', 'Your session has ended.', unsaved ? 'Your changes are still here. Log in again in a new tab to save them.' : '', link, !unsaved);
+    }
+
+    /**
+     * Ends the session on this page: the one way it ends here, whatever noticed it.
+     *
+     * Polls stop on 'digi:signed-out' and start again on 'digi:signed-in' (createNodePoll).
+     *
+     * @param {string} [reason] - 'ended', or 'signedout' after a log out, which leaves the page by itself.
+     * @param {boolean} [announce] - Whether to tell the other tabs; not when one of them told this page.
+     */
+    function endSession(reason, announce) {
+        // The answers to requests that were under way during a log out are not a second end.
+        if (sessionEnded || (loggingOut && reason !== 'signedout')) {
+            return;
+        }
+
+        sessionEnded = true;
+        window.clearTimeout(refreshTimer);
+        showHeader(false);
+        document.dispatchEvent(new CustomEvent('digi:signed-out', { detail: { reason: reason || 'ended' } }));
+
+        if (announce !== false) {
+            announceSession('ended');
+        }
+
+        if (reason !== 'signedout') {
+            leaveOrNotify();
+        }
+    }
+
+    /**
+     * Takes up a page whose session ended, once the visitor has signed in again in another tab.
+     *
+     * Only for the same account: what this page shows belongs to the one it was opened with.
+     */
+    async function resumeSession() {
+        if (!sessionEnded || loggingOut) {
+            return;
+        }
+
+        const session = await readSession();
+        if (!session.email || !sessionEnded) {
+            return;
+        }
+
+        if (session.email !== sessionEmail) {
+            const reload = createSessionLink('Reload the page', window.location.href);
+            reload.addEventListener('click', function (event) {
+                event.preventDefault();
+                window.location.reload();
+            });
+            showSessionNotice('warning', sessionEmail ? 'You are signed in with another account.' : 'You are signed in again.', 'Reload the page to continue. Changes on this page are lost.', reload, false);
+            return;
+        }
+
+        sessionEnded = false;
+        expiresAt = session.expiresAt;
+        hideSessionNotice();
+        showHeader(true);
+        document.dispatchEvent(new CustomEvent('digi:signed-in'));
+        scheduleKeepAlive();
     }
 
     /**
@@ -119,26 +350,69 @@ const digiUser = (function () {
      *
      * @returns {Promise<boolean>} True when the session was renewed.
      */
-    async function refresh() {
-        const response = await fetch(`${baseUrl()}/user/session/refresh`, jsonPost());
-        return response.ok;
+    function refresh() {
+        if (sessionEnded || loggingOut) {
+            return Promise.resolve(false);
+        }
+
+        // One at a time: requests refused together share it, and a log out can wait for it.
+        if (!refreshing) {
+            refreshing = fetch(`${baseUrl()}/user/session/refresh`, jsonPost())
+                .then(function (response) { return response.ok; })
+                .finally(function () { refreshing = null; });
+        }
+
+        return refreshing;
     }
 
     /**
-     * Ends the session.
+     * Logs out: ends the session on the server, then leaves for the sign-in page, which confirms it.
      *
-     * The server clears the cookie and asks the authentication service to revoke the token; the header is
-     * swapped back either way. If the request itself could not be made the cookie is still there and a
-     * reload will show the session again - which is honest, and the token expires by itself within the hour.
+     * The server clears the cookie and asks the authentication service to revoke the token. Only its answer
+     * proves that: when the request fails the cookie is still there, so the page stays signed in and says so.
      */
     async function logout() {
-        try {
-            await fetch(`${baseUrl()}/user/logout`, jsonPost());
-        } catch (error) {
-            console.error('Error signing out:', error);
+        if (loggingOut) {
+            return;
         }
 
-        signOut();
+        if (hasUnsavedWork() && !window.confirm('This page has changes that are not saved. Log out and lose them?')) {
+            return;
+        }
+
+        loggingOut = true;
+        window.clearTimeout(refreshTimer);
+        hideSessionNotice();
+
+        let succeeded = false;
+        try {
+            // A refresh under way would write a new cookie after this one is deleted.
+            if (refreshing) {
+                await refreshing.catch(function () { });
+            }
+
+            const controller = new AbortController();
+            const timer = window.setTimeout(function () { controller.abort(); }, 15 * 1000);
+            try {
+                succeeded = (await fetch(`${baseUrl()}/user/logout`, { ...jsonPost(), signal: controller.signal })).ok;
+            } finally {
+                window.clearTimeout(timer);
+            }
+        } catch (error) {
+            console.error('Error logging out:', error);
+        }
+
+        if (!succeeded) {
+            loggingOut = false;
+            scheduleKeepAlive();
+            showSessionNotice('error', 'You are still logged in.', 'Logging out failed. Try again.', null, true);
+            return;
+        }
+
+        endSession('signedout');
+        loggingOut = false;
+        // No return address: the next person at this computer is not led to the last one's page.
+        window.location.replace(`${baseUrl()}/login?reason=signedout`);
     }
 
     /**
@@ -164,14 +438,19 @@ const digiUser = (function () {
      *
      * One retry and no more. A token that has already expired cannot be refreshed - the service issues the
      * new one for the identity carried by the old - so after an hour away, or after the service restarts and
-     * regenerates its signing key, both calls answer 401. The page signs out only when user/session refuses
-     * the session as well; otherwise the 401 is returned to the caller, which treats it as a failed request.
+     * regenerates its signing key, both calls answer 401. The session ends here (endSession) only when user/session
+     * refuses it as well; otherwise the 401 is returned to the caller, which treats it as a failed request.
+     * After the end nothing is sent any more: the answer is a 401 made here.
      *
      * @param {string} url - The URL to request.
      * @param {Object} [options] - Fetch options.
      * @returns {Promise<Response>} The response, after at most one refresh and retry.
      */
     async function fetchWithAuth(url, options) {
+        if (sessionEnded) {
+            return new Response(null, { status: 401 });
+        }
+
         let response = await fetch(url, options);
         if (response.status !== 401) {
             return response;
@@ -182,17 +461,93 @@ const digiUser = (function () {
         }
 
         if (response.status === 401 && await isSessionRefused()) {
-            signOut();
+            endSession('ended');
         }
 
         return response;
     }
 
     /**
+     * Sends something the visitor made with one click - a label, a drawn outline, a message - and does not lose it
+     * when the session has ended: it counts as unsaved work until it is answered, so the page stays, and it is sent
+     * again once the visitor has signed in with the same account in another tab.
+     *
+     * A 401 while the session is still accepted is returned, as fetchWithAuth does.
+     *
+     * @param {string} url - The address to request.
+     * @param {RequestInit} [options] - The request; its signal also ends the waiting.
+     * @returns {Promise<Response>} The answer.
+     */
+    async function saveWithAuth(url, options) {
+        pendingSaves++;
+        try {
+            for (;;) {
+                const response = await fetchWithAuth(url, options);
+                if (response.status !== 401 || !sessionEnded) {
+                    return response;
+                }
+
+                await waitForSession(options ? options.signal : null);
+            }
+        } finally {
+            pendingSaves--;
+        }
+    }
+
+    function waitForSession(signal) {
+        return new Promise(function (resolve, reject) {
+            const finish = function () {
+                document.removeEventListener('digi:signed-in', finish);
+                if (signal) {
+                    signal.removeEventListener('abort', finish);
+                }
+
+                if (signal && signal.aborted) {
+                    reject(new DOMException('The request was stopped.', 'AbortError'));
+                } else {
+                    resolve();
+                }
+            };
+
+            document.addEventListener('digi:signed-in', finish);
+            if (signal) {
+                signal.addEventListener('abort', finish);
+                if (signal.aborted) {
+                    finish();
+                }
+            }
+        });
+    }
+
+    // What a page says about a 401 that did not end the session.
+    const sessionRefusedText = 'The service did not accept your session.';
+
+    /**
+     * Writes a message of a page. One that holds sessionRefusedText gets a link to sign in with, in a new tab so
+     * that the page keeps its work; after the session ended it is not written, since the page already says so.
+     *
+     * @param {HTMLElement} element - The element that shows the message.
+     * @param {string} message - The message; empty clears it.
+     * @returns {boolean} Whether there is something to show.
+     */
+    function writeMessage(element, message) {
+        const refused = !!message && message.includes(sessionRefusedText);
+        element.textContent = refused && sessionEnded ? '' : message || '';
+        if (refused && !sessionEnded) {
+            const link = createSessionLink('Sign in again', signInUrl('fresh'));
+            link.target = '_blank';
+            link.rel = 'noopener';
+            element.append(' ', link);
+        }
+
+        return element.textContent !== '';
+    }
+
+    /**
      * Reads the stored record of the signed-in visitor.
      *
      * A signed-out visitor is answered with 204 rather than an error, so absence and failure both come back
-     * as null and neither is worth reporting on a page that is otherwise working.
+     * as null. A 204 under a header that shows a session means that it ended elsewhere, and ends it here too.
      *
      * @returns {Promise<Object|null>} The user record, or null when there is none.
      */
@@ -204,6 +559,10 @@ const digiUser = (function () {
         } catch (error) {
             console.error('Error reading the signed-in user:', error);
             return null;
+        }
+
+        if (response.status === 204 && isLoggedIn()) {
+            endSession('ended');
         }
 
         if (response.status === 204 || !response.ok) {
@@ -225,7 +584,7 @@ const digiUser = (function () {
         const user = await getUser();
 
         // No record means the cookie was there but the service would not accept it: the session is already
-        // over and fetchWithAuth has swapped the header back, so there is nothing left to show.
+        // over and endSession has swapped the header back, or the service failed; there is nothing to show.
         if (!user) {
             return;
         }
@@ -334,7 +693,11 @@ const digiUser = (function () {
             }
 
             if (signInResult.succeeded) {
-                window.location.assign(form.dataset.returnUrl || window.AppBaseUrl || '/');
+                announceSession('started');
+
+                // The server cannot see the hash of the page it redirected from; the browser carried it here.
+                const returnUrl = form.dataset.returnUrl || window.AppBaseUrl || '/';
+                window.location.assign(returnUrl.includes('#') ? returnUrl : returnUrl + window.location.hash);
                 return;
             }
 
@@ -368,7 +731,7 @@ const digiUser = (function () {
      * name and shows the stored result, in the form and in the header.
      *
      * The property names are the wire contract of this application's settings action - they must match
-     * UserSettingsParameter. A visitor whose session is over is sent to the sign-in page, which returns here.
+     * UserSettingsParameter. An ended session is dealt with by fetchWithAuth, not here.
      *
      * @param {string} formId - The id of the settings form.
      */
@@ -394,11 +757,6 @@ const digiUser = (function () {
             statusElement.hidden = !text;
         };
 
-        const signInAgain = function () {
-            const returnUrl = window.location.pathname + window.location.search;
-            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(returnUrl)}`);
-        };
-
         // value, never innerHTML: the names come from the user record in the database.
         const fill = function (user) {
             if (firstNameInput) {
@@ -422,10 +780,16 @@ const digiUser = (function () {
             form.setAttribute('aria-busy', busy ? 'true' : 'false');
         };
 
+        const markSaved = trackUnsavedInput(form);
+
         setBusy(true);
         getUser().then(function (user) {
             if (!user) {
-                signInAgain();
+                // The form stays locked: saving it would clear a name that could not be read.
+                if (!sessionEnded) {
+                    showStatus('Your account could not be read. Reload the page to try again.', true);
+                }
+
                 return;
             }
 
@@ -471,16 +835,16 @@ const digiUser = (function () {
                     showIdentity(user);
                 }
 
+                markSaved();
                 showStatus('Saved.', false);
                 return;
             }
 
-            const status = response ? response.status : 0;
-
-            if (status === 401) {
-                signInAgain();
+            if (sessionEnded) {
                 return;
             }
+
+            const status = response ? response.status : 0;
 
             if (status === 400) {
                 showStatus('A name can be at most ' + (firstNameInput ? firstNameInput.maxLength : 100) + ' characters and cannot contain line breaks or tabs.', true);
@@ -511,7 +875,7 @@ const digiUser = (function () {
      *
      * The property names are the wire contract of this application's password action - they must match
      * UserPasswordParameter. A wrong current password arrives as a 400 with a message; a 401 means the session
-     * itself is over, and sends the visitor to the sign-in page, which returns here.
+     * itself is over, which fetchWithAuth deals with.
      *
      * @param {string} formId - The id of the password form.
      */
@@ -539,11 +903,6 @@ const digiUser = (function () {
             statusElement.hidden = !text;
         };
 
-        const signInAgain = function () {
-            const returnUrl = window.location.pathname + window.location.search;
-            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(returnUrl)}`);
-        };
-
         const setBusy = function (busy) {
             if (submitButton) {
                 submitButton.disabled = busy;
@@ -551,6 +910,8 @@ const digiUser = (function () {
 
             form.setAttribute('aria-busy', busy ? 'true' : 'false');
         };
+
+        registerUnsavedWork(function () { return !!(currentInput.value || newInput.value || repeatInput.value); });
 
         getUser().then(function (user) {
             if (user && emailInput) {
@@ -605,12 +966,11 @@ const digiUser = (function () {
                 return;
             }
 
-            const status = response ? response.status : 0;
-
-            if (status === 401) {
-                signInAgain();
+            if (sessionEnded) {
                 return;
             }
+
+            const status = response ? response.status : 0;
 
             if (status === 400) {
                 let message = null;
@@ -710,14 +1070,12 @@ const digiUser = (function () {
             statusElement.hidden = !text;
         };
 
-        const signInAgain = function () {
-            const returnUrl = window.location.pathname + window.location.search;
-            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(returnUrl)}`);
-        };
+        // The secret is shown this once: until it is copied, leaving the page loses the token.
+        let secretCopied = false;
+        registerUnsavedWork(function () { return !!secretPanel && !secretPanel.hidden && !!secretInput && !!secretInput.value && !secretCopied; });
 
         const failure = function (status, what) {
-            if (status === 401) {
-                signInAgain();
+            if (sessionEnded) {
                 return;
             }
 
@@ -843,6 +1201,7 @@ const digiUser = (function () {
         if (copyButton && secretInput) {
             copyButton.addEventListener('click', async function () {
                 const copied = await copyFieldText(secretInput);
+                secretCopied = secretCopied || copied;
 
                 copyButton.textContent = copied ? 'Copied' : 'Copy';
                 showStatus(copied
@@ -899,6 +1258,7 @@ const digiUser = (function () {
 
                     if (secretPanel && secretInput) {
                         secretInput.value = secret;
+                        secretCopied = false;
                         secretPanel.hidden = false;
                         if (copyButton) {
                             copyButton.textContent = 'Copy';
@@ -965,51 +1325,93 @@ const digiUser = (function () {
     let refreshTimer = null;
     let expiresAt = null;
 
+    // A sleeping computer stops timers, and one set for the refresh point may come long after waking. A short beat
+    // comes soon after, and compares the clock with the expiry (checkExpiredSession).
+    const expiryBeat = 10 * 1000;
+    const answeredCheckGap = 60 * 1000;
+    const failedCheckGap = 5 * 1000;
+    let keepingAlive = null;
+    let lastCheck = 0;
+    let lastCheckAnswered = true;
+    let shielded = false;
+
     /**
-     * Reads when the current token expires, from the server's introspection of the session cookie.
+     * Reads the session behind the cookie: whom it belongs to and when its token expires.
      *
-     * @returns {Promise<number|null>} The expiry as milliseconds since the epoch, or null when there is no readable session.
+     * @returns {Promise<{refused: boolean, email: string|null, expiresAt: number|null}>} Whether the service refused it or there is none; the account; the expiry as milliseconds since the epoch. All empty when the service could not say.
      */
-    async function readExpiresAt() {
+    async function readSession() {
+        const session = { refused: false, email: null, expiresAt: null };
+
         try {
             const response = await fetch(`${baseUrl()}/user/session`, { method: 'GET' });
-            if (response.status === 204 || !response.ok) {
-                return null;
+            session.refused = response.status === 401 || response.status === 204;
+            if (session.refused || !response.ok) {
+                return session;
             }
 
             let data = await response.json();
             data = Array.isArray(data) ? data[0] : data;
             const value = data ? (data.ExpiresAt || data.expiresAt) : null;
             const time = value ? Date.parse(value) : NaN;
-            return Number.isNaN(time) ? null : time;
+            session.email = (data && (data.Email || data.email)) || null;
+            session.expiresAt = Number.isNaN(time) ? null : time;
         } catch (error) {
-            return null;
+            console.error('Error reading the session:', error);
         }
+
+        return session;
     }
 
     /**
      * Exchanges the token when it is within the lead time of expiring and the visitor has been active, then
      * schedules the next check. A failed exchange is tried again a minute later, while the token is still valid:
-     * the server keeps the cookie unless the service refuses the token. Signing out is left to fetchWithAuth,
-     * which does it on the next 401 if the session is refused.
+     * the server keeps the cookie unless the service refuses the token.
+     *
+     * Once the token must have expired - the visitor was away, or the computer slept - the service is asked
+     * again, because another tab may have renewed it; a refused session ends here.
+     *
+     * One at a time: the timer and a visitor who comes back share it.
      */
-    async function keepAlive() {
-        if (!isLoggedIn()) {
+    function keepAlive() {
+        if (!keepingAlive) {
+            keepingAlive = renewOrEndSession().finally(function () {
+                keepingAlive = null;
+                settleShield();
+            });
+        }
+
+        return keepingAlive;
+    }
+
+    async function renewOrEndSession() {
+        if (!isLoggedIn() || sessionEnded || loggingOut) {
             return;
         }
 
-        if (expiresAt === null) {
-            expiresAt = await readExpiresAt();
+        if (expiresAt === null || Date.now() >= expiresAt) {
+            const session = await readSession();
+            lastCheck = Date.now();
+            lastCheckAnswered = session.refused || session.expiresAt !== null;
+            if (session.refused) {
+                endSession('ended');
+                return;
+            }
+
+            // Another account may be signed in by now, in another tab: this page still belongs to the first.
+            sessionEmail = sessionEmail || session.email;
+
+            // No answer: the old expiry stays, so that the page still knows it has passed.
+            if (session.expiresAt === null) {
+                scheduleKeepAlive();
+                return;
+            }
+
+            expiresAt = session.expiresAt;
         }
 
-        if (expiresAt === null) {
-            return;
-        }
-
-        const due = expiresAt - refreshLeadTime;
         const active = Date.now() - lastActivity < activeWindow;
-
-        if (Date.now() >= due && active && Date.now() < expiresAt) {
+        if (expiresAt !== null && Date.now() >= expiresAt - refreshLeadTime && active) {
             let renewed = false;
 
             try {
@@ -1020,7 +1422,7 @@ const digiUser = (function () {
 
             if (renewed) {
                 // A read that fails keeps the old expiry, so the next round renews and reads again.
-                expiresAt = (await readExpiresAt()) ?? expiresAt;
+                expiresAt = (await readSession()).expiresAt ?? expiresAt;
             }
         }
 
@@ -1030,22 +1432,131 @@ const digiUser = (function () {
     function scheduleKeepAlive() {
         window.clearTimeout(refreshTimer);
 
-        if (expiresAt === null) {
+        if (sessionEnded || loggingOut) {
             return;
         }
 
         // Wake at the refresh point, or again in a minute when that has passed without the visitor being active,
-        // so that returning to the tab inside the token's last minutes still renews it.
-        const wait = Math.max(expiresAt - refreshLeadTime - Date.now(), 60 * 1000);
+        // so that returning to the tab inside the token's last minutes still renews it. An expiry that could not
+        // be read is asked for again in a minute.
+        const wait = expiresAt === null ? 60 * 1000 : Math.max(expiresAt - refreshLeadTime - Date.now(), 60 * 1000);
         refreshTimer = window.setTimeout(keepAlive, wait);
+    }
+
+    /**
+     * Checks a session that must have expired by the clock, whatever noticed it: the beat, the visitor's first
+     * touch, or the network coming back.
+     *
+     * A page that needs a session is hidden from a visitor who was away until the check has answered. One with
+     * unsaved work is not, nor is one in use: an outage must not take the work out of sight.
+     *
+     * @param {boolean} away - Whether the visitor was away, beyond the active window.
+     */
+    function checkExpiredSession(away) {
+        if (!isLoggedIn() || loggingOut || expiresAt === null || Date.now() < expiresAt) {
+            return;
+        }
+
+        // Also bounds what a computer with a wrong clock asks for.
+        if (Date.now() - lastCheck < (lastCheckAnswered ? answeredCheckGap : failedCheckGap)) {
+            return;
+        }
+
+        if (away && isSessionRequired() && !hasUnsavedWork()) {
+            shielded = true;
+            document.documentElement.style.visibility = 'hidden';
+        }
+
+        keepAlive();
+    }
+
+    // After a check: shows the page again, or says why it stays hidden. A page being left stays hidden.
+    function settleShield() {
+        if (!shielded || (sessionEnded && !hasUnsavedWork())) {
+            return;
+        }
+
+        if (!sessionEnded && !lastCheckAnswered) {
+            showSessionNotice('warning', 'Your session could not be checked.', 'Trying again\u2026', null, false);
+            return;
+        }
+
+        shielded = false;
+        document.documentElement.style.visibility = '';
+        if (!sessionEnded) {
+            hideSessionNotice();
+        }
+    }
+
+    /**
+     * Notices a session that ended while the page was not running: another tab, a sleeping computer, or a page
+     * the browser kept and shows again after Back.
+     */
+    function setupSessionChecks() {
+        if (sessionChannel) {
+            sessionChannel.addEventListener('message', async function (event) {
+                if (event.data === 'started') {
+                    resumeSession();
+                } else if (event.data === 'ended' && isLoggedIn() && !sessionEnded && await isSessionRefused()) {
+                    // Checked first: the visitor may have signed in again meanwhile.
+                    endSession('ended', false);
+                }
+            });
+        }
+
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
+
+            if (sessionEnded) {
+                resumeSession();
+            }
+        });
+
+        window.addEventListener('online', function () {
+            lastCheck = 0;
+            checkExpiredSession(isVisitorAway());
+        });
+
+        window.setInterval(function () { checkExpiredSession(isVisitorAway()); }, expiryBeat);
+
+        window.addEventListener('pageshow', async function (event) {
+            if (!event.persisted || (!sessionEnded && !isLoggedIn())) {
+                return;
+            }
+
+            // The page comes back as it was left. One that needs a session stays covered until it is checked.
+            const covered = isSessionRequired();
+            document.documentElement.style.visibility = covered ? 'hidden' : '';
+            const refused = await isSessionRefused();
+            if (refused && sessionEnded) {
+                leaveOrNotify();
+            } else if (refused) {
+                endSession('ended');
+            } else if (sessionEnded) {
+                await resumeSession();
+            }
+
+            // A page being left stays covered.
+            if (!refused || !covered || hasUnsavedWork()) {
+                document.documentElement.style.visibility = '';
+            }
+        });
+    }
+
+    function isVisitorAway() {
+        return Date.now() - lastActivity >= activeWindow;
     }
 
     function setupKeepAlive() {
         const markActive = function () {
+            const away = isVisitorAway();
             lastActivity = Date.now();
+            checkExpiredSession(away);
         };
 
-        ['pointerdown', 'keydown', 'scroll', 'visibilitychange'].forEach(function (name) {
+        ['pointerdown', 'keydown', 'scroll', 'visibilitychange', 'focus'].forEach(function (name) {
             window.addEventListener(name, markActive, { passive: true });
         });
 
@@ -1077,7 +1588,8 @@ const digiUser = (function () {
         9: 'Paused',
         10: 'Busy, connection delayed',
         11: 'Busy',
-        12: 'Available'
+        12: 'Available',
+        13: 'Checking security'
     };
 
     // The labels of the busy reason (the server's NodeBusyReason Description values), shown with Busy.
@@ -1276,8 +1788,7 @@ const digiUser = (function () {
     function refusalText(status) {
         return status === 400 ? 'That value is outside the allowed range.'
             : status === 403 ? 'Sign in with your password again to change this setting.'
-                : status === 401 ? 'Sign in again to change settings.'
-                    : 'Saving failed. Try again later.';
+                : 'Saving failed. Try again later.';
     }
 
     /**
@@ -1301,6 +1812,7 @@ const digiUser = (function () {
         let queued = null;
         let started = false;
         let stopped = false;
+        let paused = sessionEnded;
         let failures = 0;
         let updatedAt = 0;
 
@@ -1309,7 +1821,7 @@ const digiUser = (function () {
                 return;
             }
 
-            if (failures < 2) {
+            if (failures < 2 || paused) {
                 window.clearInterval(statusTimer);
                 statusTimer = null;
                 statusElement.hidden = true;
@@ -1349,7 +1861,7 @@ const digiUser = (function () {
 
         function schedule(delay) {
             window.clearTimeout(timer);
-            if (!stopped && document.visibilityState === 'visible') {
+            if (!stopped && !paused && document.visibilityState === 'visible') {
                 timer = window.setTimeout(run, delay);
             }
         }
@@ -1365,7 +1877,7 @@ const digiUser = (function () {
         }
 
         function refresh() {
-            if (stopped) {
+            if (stopped || paused) {
                 return Promise.resolve();
             }
 
@@ -1394,7 +1906,22 @@ const digiUser = (function () {
         document.addEventListener('visibilitychange', function () {
             if (document.visibilityState !== 'visible') {
                 window.clearTimeout(timer);
-            } else if (started && !running && !stopped) {
+            } else if (started && !running && !stopped && !paused) {
+                run();
+            }
+        });
+
+        // An ended session is not a lost connection: the poll rests, without a word about reconnecting, until the
+        // visitor has signed in again.
+        document.addEventListener('digi:signed-out', function () {
+            paused = true;
+            window.clearTimeout(timer);
+            showStatus();
+        });
+        document.addEventListener('digi:signed-in', function () {
+            paused = false;
+            failures = 0;
+            if (started && !running && !stopped) {
                 run();
             }
         });
@@ -1462,7 +1989,8 @@ const digiUser = (function () {
             const isFocused = document.activeElement === button;
             button.disabled = true;
             await action();
-            button.disabled = false;
+            // The action may have found that the button cannot be pressed any more.
+            button.disabled = button.dataset.blocked === 'true';
             // Disabling it took the focus away; whoever pressed it with the keyboard goes on from here.
             if (isFocused && document.activeElement === document.body) {
                 button.focus();
@@ -1670,7 +2198,7 @@ const digiUser = (function () {
             message.hidden = !text;
             if (isSignIn) {
                 const link = document.createElement('a');
-                link.href = `${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+                link.href = signInUrl('fresh');
                 link.textContent = 'Sign in again';
                 message.append(' ', link);
             }
@@ -1788,8 +2316,7 @@ const digiUser = (function () {
                 actions.hidden = true;
                 machineSelect.disabled = true;
                 say(`${isRun ? 'You ran it' : 'You denied it'}: ${text}.`);
-            } else if (result.status === 401) {
-                say('Your session has ended.', true);
+            } else if (sessionEnded) {
                 return;
             } else if (nodeRefusedPlanText(result)) {
                 say(nodeRefusedPlanText(result));
@@ -1948,7 +2475,7 @@ const digiUser = (function () {
             target.hidden = !text;
             if (isSignIn) {
                 const link = document.createElement('a');
-                link.href = `${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+                link.href = signInUrl('fresh');
                 link.textContent = 'Sign in again';
                 target.append(' ', link);
             }
@@ -1963,8 +2490,7 @@ const digiUser = (function () {
 
             say(target, status === 400 ? 'The server refused these values: a limit is above the one of your account, or a rule cannot be allowed.'
                 : status === 404 ? 'That token or machine is gone. Reload the page.'
-                    : status === 401 ? 'Sign in again to change this.'
-                        : 'This is not possible right now. Try again later.', true);
+                    : 'This is not possible right now. Try again later.', true);
         }
 
         function settingOf(key) {
@@ -2280,10 +2806,15 @@ const digiUser = (function () {
         trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
         question: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3', 'M12 17h.01'],
         pause: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M10 15V9', 'M14 15V9'],
+        cancel: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm9 9 6 6', 'm15 9-6 6'],
         resume: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm10 8 6 4-6 4z'],
         check: ['m5 12 5 5 9-10'],
         battery: ['M4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z', 'M22 11v2', 'M6 11v2', 'M10 11v2'],
-        close: ['M6 6l12 12', 'M18 6 6 18']
+        close: ['M6 6l12 12', 'M18 6 6 18'],
+        info: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M12 11v6', 'M12 7h.01'],
+        success: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'm8 12.5 3 3 5-6'],
+        warning: ['M12 3 2 20h20z', 'M12 10v4', 'M12 17h.01'],
+        error: ['M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z', 'M12 7v6', 'M12 17h.01']
     };
 
     /**
@@ -2677,8 +3208,6 @@ const digiUser = (function () {
             const result = await postNodeJson(`${baseUrl()}${route}`, body);
             if (result.ok) {
                 await poll.refresh();
-            } else if (result.status === 401) {
-                signInAgain();
             }
         }
 
@@ -2698,9 +3227,7 @@ const digiUser = (function () {
             const result = await postNodeJson(`${baseUrl()}/user/nodes/dispute/clear`, { Id: machine.Id });
             if (result.ok) {
                 await poll.refresh();
-            } else if (result.status === 401) {
-                signInAgain();
-            } else {
+            } else if (!sessionEnded) {
                 sayRefusal(result.status === 403 ? 'Sign in with your password again to clear this mark.'
                     : result.status === 409 ? 'Only the operator can clear this mark: it is the third within 30 days.'
                         : 'The mark could not be cleared. Try again later.');
@@ -3132,10 +3659,6 @@ const digiUser = (function () {
                 line.append(markElement, text);
                 canRunList.appendChild(line);
             }
-        }
-
-        function signInAgain() {
-            window.location.assign(`${baseUrl()}/login?returnUrl=${encodeURIComponent(window.location.pathname + window.location.search)}`);
         }
 
         // An open row menu closes on a click outside it and on Escape.
@@ -3984,7 +4507,7 @@ const digiUser = (function () {
                 const counts = [[inState(3).length, 'busy'], [inState(5).length, 'offline or paused'], [inState(6).length, 'marked as disputed']]
                     .filter(function (item) { return item[0] > 0; })
                     .map(function (item) { return `${item[0]} ${item[1]}`; });
-                warnings.push(`No machine is free now: ${counts.join(', ')}. The run will wait.`);
+                warnings.push(`No machine is free now. ${counts.join(', ')}. The run will wait.`);
             }
         }
 
@@ -4249,6 +4772,116 @@ const digiUser = (function () {
         line.append(labelElement, valueElement);
         facts.appendChild(line);
         return valueElement;
+    }
+
+    // A message in the colours of its level: 'info' (blue), 'warning' (amber) or 'error' (red). The first sentence says
+    // what is the matter and stands out. The levels: DiGi.Maintenance "Coding - UI Styles.md".
+    function createNodeMessage(level, text) {
+        const message = createNodeElement('p', `digi-message digi-message-${level}`);
+        const end = text.indexOf('. ');
+        const heading = document.createElement('strong');
+        heading.textContent = end < 0 ? text : text.slice(0, end + 1);
+        message.append(heading, end < 0 ? '' : text.slice(end + 1));
+        return message;
+    }
+
+    // How long a banner of each level stays, in milliseconds; 0 is until it is closed, so a failure cannot pass unread.
+    const nodeBannerDurations = { info: 5000, success: 5000, warning: 10000, error: 0 };
+    // More than this many banners would cover the page: the oldest leaves.
+    const nodeBannerLimit = 4;
+    let nodeBannerHost = null;
+
+    // Where the banners stack, above the page. It is made before its first banner, so that a screen reader watches it.
+    function createNodeBannerHost() {
+        if (!nodeBannerHost) {
+            nodeBannerHost = createNodeElement('div', 'digi-banners');
+            nodeBannerHost.setAttribute('aria-live', 'polite');
+            document.body.appendChild(nodeBannerHost);
+        }
+
+        return nodeBannerHost;
+    }
+
+    /**
+     * Shows the outcome of something the user did as a banner above the page, the newest on top. It can be closed at
+     * once; all but an error also leave by themselves, not while they are pointed at or hold the focus. A banner with
+     * the same words replaces the older one. DiGi.Maintenance "Coding - UI Styles.md".
+     *
+     * @param {string} level - 'info', 'success', 'warning' or 'error'.
+     * @param {string} text - The words; the first sentence stands out. Nothing is shown without them.
+     */
+    function showNodeBanner(level, text) {
+        if (!text) {
+            return;
+        }
+
+        const host = createNodeBannerHost();
+        for (const item of Array.from(host.children)) {
+            if (item.dataset.text === text) {
+                item.remove();
+            }
+        }
+
+        const banner = createNodeMessage(level, text);
+        const content = createNodeElement('span', 'digi-banner-text');
+        content.append(...banner.childNodes);
+        const icon = createNodeElement('span', 'digi-banner-icon');
+        icon.appendChild(createNodeIcon(level));
+        const close = createNodeElement('button', 'digi-banner-close');
+        close.type = 'button';
+        close.title = 'Close';
+        close.setAttribute('aria-label', 'Close');
+        close.appendChild(createNodeIcon('close'));
+        const element = createNodeElement('div', `digi-banner digi-message-${level}`);
+        element.dataset.text = text;
+        if (level === 'error') {
+            element.setAttribute('role', 'alert');
+        }
+
+        element.append(icon, content, close);
+
+        let timer = null;
+        let remaining = nodeBannerDurations[level];
+        let started = 0;
+        let isPointed = false;
+        let isFocused = false;
+        function run() {
+            window.clearTimeout(timer);
+            if (remaining > 0 && !isPointed && !isFocused) {
+                started = Date.now();
+                timer = window.setTimeout(function () { element.remove(); }, remaining);
+            }
+        }
+
+        function hold() {
+            window.clearTimeout(timer);
+            if (started) {
+                remaining = Math.max(1000, remaining - (Date.now() - started));
+                started = 0;
+            }
+        }
+
+        element.addEventListener('mouseenter', function () { isPointed = true; hold(); });
+        element.addEventListener('mouseleave', function () { isPointed = false; run(); });
+        element.addEventListener('focusin', function () { isFocused = true; hold(); });
+        element.addEventListener('focusout', function () { isFocused = false; run(); });
+        close.addEventListener('click', function () {
+            window.clearTimeout(timer);
+            element.remove();
+        });
+
+        if (remaining > 0) {
+            const time = createNodeElement('span', 'digi-banner-time');
+            time.style.animationDuration = `${remaining}ms`;
+            element.appendChild(time);
+        }
+
+        host.prepend(element);
+        while (host.children.length > nodeBannerLimit) {
+            host.lastElementChild.remove();
+        }
+
+        run();
     }
 
     // A titled part of the details of a run, hidden until it has something to show; action stands at the end of its title.
@@ -5381,6 +6014,8 @@ const digiUser = (function () {
         const importInput = section.querySelector('[data-role="run-import-file"]');
         const setupNotice = section.querySelector('[data-role="run-setup"]');
         const setupsElement = section.querySelector('[data-role="setups"]');
+        // The parameters typed, not the choice of a script: that is made again at once.
+        const markRunSaved = [parametersElement, jsonElement].filter(Boolean).map(trackUnsavedInput);
         const setupsEmptyElement = section.querySelector('[data-role="setups-empty"]');
 
         // The results map page of the host (25 \u00a75); empty where the host has none.
@@ -5450,6 +6085,11 @@ const digiUser = (function () {
             }
 
             return linkedJob;
+        }
+
+        // Every cancel asks first: what is canceled cannot be resumed.
+        function confirmNodeCancel(name) {
+            return window.confirm(`Cancel the run of "${name}"? It stops and cannot be resumed.`);
         }
 
         // Removes an ended job or workflow for good (05 §5). The server says what has ended.
@@ -5865,24 +6505,34 @@ const digiUser = (function () {
             });
             memoryItem.hidden = true;
 
-            const cancelItem = menu.add('Cancel the run', async function () {
+            async function cancel() {
                 say('');
+                const id = job.Id;
+                if (!confirmNodeCancel(name.textContent)) {
+                    return;
+                }
+
                 // The wire name of UserNodeJobCancelParameter.
-                const answer = await postNodeJson(`${baseUrl()}/user/nodes/jobs/cancel`, { Id: job.Id });
+                const answer = await postNodeJson(`${baseUrl()}/user/nodes/jobs/cancel`, { Id: id });
                 if (!answer.ok && answer.status !== 401) {
                     say('The run could not be canceled. Try again.');
                 }
 
                 await poll.refresh();
-            });
+            }
+
+            const cancelItem = menu.add('Cancel the run', cancel);
             const planNote = menu.addHint();
 
             const deleteButton = createDeleteRunButton('jobs', function () { return job; }, function () {
                 return `Delete this run of "${name.textContent}"? Its log, result and files are removed for good, also files you marked Keep. This cannot be undone.`;
             }, say);
 
+            // A script cannot be paused, so its cancel stands in the column where a workflow has Pause.
+            const cancelButton = createNodeIconButton('cancel', 'Cancel this run', cancel, 'digi-node-cancel');
+
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(menu.element, deleteButton, toggle.element);
+            actions.append(menu.element, cancelButton, deleteButton, toggle.element);
             head.append(dot, title, actions);
             row.append(head, line, approval.element, refusal, details.element);
 
@@ -5932,6 +6582,7 @@ const digiUser = (function () {
                 menu.button.setAttribute('aria-label', `Actions for ${packageName}`);
                 saveItem.hidden = !isEnded;
                 cancelItem.hidden = !(job.Status === 1 || job.Status === 2 || job.Status === 3 || job.Status === 4);
+                cancelButton.hidden = cancelItem.hidden;
                 rerunItem.hidden = !(job.Status === 11 || job.Status === 12 || job.Status === 13);
                 setNodePlanReason(rerunItem, planNote, rerunItem.hidden ? '' : nodePlanText([info.name]));
                 // A job of a workflow goes with its workflow.
@@ -6111,8 +6762,13 @@ const digiUser = (function () {
 
             const cancelItem = menu.add('Cancel the run', async function () {
                 say('');
+                const id = workflow.Id;
+                if (!confirmNodeCancel(name.textContent)) {
+                    return;
+                }
+
                 // The wire name of UserNodeWorkflowCancelParameter.
-                const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/cancel`, { Id: workflow.Id });
+                const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/cancel`, { Id: id });
                 if (!answer.ok && answer.status !== 401) {
                     say('The run could not be canceled. Try again.');
                 }
@@ -6286,7 +6942,14 @@ const digiUser = (function () {
 
             messageElement.textContent = '';
             messageElement.classList.toggle('text-danger', !!isError);
-            for (const line of [].concat(lines).filter(Boolean)) {
+            if (!Array.isArray(lines)) {
+                messageElement.hidden = true;
+                showNodeBanner(isError ? 'error' : 'success', lines);
+                return;
+            }
+
+            showNodeBanner(isError ? 'error' : 'info', 'Check the list by the Run button.');
+            for (const line of lines.filter(Boolean)) {
                 const paragraph = document.createElement('p');
                 paragraph.textContent = line;
                 messageElement.appendChild(paragraph);
@@ -6450,10 +7113,7 @@ const digiUser = (function () {
             // Only "Any of my machines" (OwnNodes, 2) chooses among machines.
             const warnings = content.target === 2 ? nodeTargetWarnings(result.data) : [];
             for (const text of warnings) {
-                const paragraph = document.createElement('p');
-                paragraph.className = 'digi-node-warning';
-                paragraph.textContent = text;
-                estimateElement.appendChild(paragraph);
+                estimateElement.appendChild(createNodeMessage('warning', text));
             }
 
             for (const text of nodeEstimateLines(result.data, !!content.choice.trial)) {
@@ -6882,6 +7542,7 @@ const digiUser = (function () {
             }
 
             if (result.ok) {
+                markRunSaved.forEach(function (markSaved) { markSaved(); });
                 showMessage(`${trial ? 'Trial started.' : definition ? 'Workflow started.' : 'Job created.'} Follow it under Jobs.`, false);
                 if (body.SetupId) {
                     openedSetup = null;
@@ -6958,10 +7619,18 @@ const digiUser = (function () {
 
             setupNotice.textContent = '';
             setupNotice.classList.toggle('text-danger', !!isError);
-            setupNotice.hidden = !text_Heading;
+            setupNotice.hidden = !text_Heading || lines.length === 0;
             if (!text_Heading) {
                 return;
             }
+
+            // Without a list there is nothing to keep by the form.
+            if (lines.length === 0) {
+                showNodeBanner(isError ? 'error' : 'info', text_Heading);
+                return;
+            }
+
+            showNodeBanner('warning', 'Check the notes above the form.');
 
             const heading = document.createElement('p');
             heading.textContent = text_Heading;
@@ -7226,27 +7895,27 @@ const digiUser = (function () {
 
             const row = createNodeElement('div', 'digi-node-job');
             const head = createNodeElement('div', 'digi-node-job-head');
-            const title = createNodeElement('span', 'digi-node-job-title');
+            const title = createNodeElement('span', 'digi-node-job-title digi-node-setup-title');
             const name = createNodeElement('span', 'digi-node-name');
             const state = createNodeElement('span', 'digi-node-job-state');
             title.append(name, state);
             const last = createNodeElement('p', 'digi-node-reason');
-            const warnings = createNodeElement('ul', 'digi-node-warning');
-            const message = createNodeElement('p', 'digi-node-reason');
-            message.setAttribute('role', 'status');
-            message.hidden = true;
-            const parameters = createNodeElement('div', 'digi-node-job-details');
+            // The panel and the list a run's Details show under Parameters.
+            const parameters = createNodeElement('div', 'digi-node-job-details digi-node-setup-details');
             parameters.hidden = true;
+            const parametersElement = createNodeElement('div', 'digi-node-job-facts');
+            const parametersBlock = createNodeBlock('Parameters', parametersElement);
+            parametersBlock.element.hidden = false;
+            parameters.appendChild(parametersBlock.element);
+            let parametersShown = null;
             const planNote = createNodeElement('p', 'digi-node-reason');
             planNote.hidden = true;
 
-            function say(text) {
-                message.textContent = text;
-                message.hidden = !text;
+            function say(text, isDone) {
+                showNodeBanner(isDone ? 'success' : 'error', text);
             }
 
             function open() {
-                say('');
                 if (choices === null) {
                     say('The scripts are not loaded yet.');
                 } else if (!openSetup(item)) {
@@ -7254,8 +7923,7 @@ const digiUser = (function () {
                 }
             }
 
-            const runButton_Setup = createNodeButton('Run', async function () {
-                say('');
+            const runButton_Setup = createNodeIconButton('resume', 'Run this setup', async function () {
                 // Without SetupConfirmed the request must be the setup as it is, and the server refuses
                 // it with 409 when anything differs from the last run.
                 const setup = item.NodeRunSetup;
@@ -7280,7 +7948,7 @@ const digiUser = (function () {
                 }
 
                 if (result.ok) {
-                    say('Started. Follow it under Jobs.');
+                    say('Started. Follow it under Jobs.', true);
                     await poll.refresh();
                     await loadSetups();
                     return;
@@ -7300,9 +7968,11 @@ const digiUser = (function () {
                 }
             });
 
-            const openButton = createNodeButton('Open', async function () { open(); }, 'gis-button-secondary');
-
-            const deleteButton = createNodeIconButton('trash', 'Delete this setup', async function () {
+            const menu = createNodeRowMenu(function () { });
+            menu.button.title = 'More actions';
+            menu.button.setAttribute('aria-label', 'More actions');
+            const openItem = menu.add('Open', async function () { open(); });
+            menu.add('Delete', async function () {
                 const setup = item.NodeRunSetup;
                 if (!window.confirm(`Delete the saved setup "${setup.Name}"? Runs made from it stay.`)) {
                     return;
@@ -7320,7 +7990,7 @@ const digiUser = (function () {
                 } else if (result.status !== 401) {
                     say('The setup could not be deleted. Try again later.');
                 }
-            }, 'digi-node-delete');
+            });
 
             const toggle = createNodeElement('button', 'digi-node-icon digi-node-toggle');
             toggle.type = 'button';
@@ -7334,9 +8004,36 @@ const digiUser = (function () {
             });
 
             const actions = createNodeElement('span', 'digi-node-row-actions');
-            actions.append(runButton_Setup, openButton, deleteButton, toggle);
+            actions.append(menu.element, runButton_Setup, toggle);
             head.append(title, actions);
-            row.append(head, last, warnings, planNote, message, parameters);
+            row.append(head, last, planNote, parameters);
+
+            // The amber "!" after the name says why the setup cannot be run. Rebuilt only on a change, so that a poll
+            // does not close what is being read.
+            let reasonShown = '';
+            let reasonMark = null;
+
+            function showSetupReason(reason) {
+                const text = reason ? `${item.NodeRunSetup.Name}\n${reason}` : '';
+                if (text === reasonShown) {
+                    return;
+                }
+
+                reasonShown = text;
+                if (reasonMark) {
+                    reasonMark.remove();
+                    reasonMark = null;
+                }
+
+                if (reason) {
+                    reasonMark = createNodeHelp(item.NodeRunSetup.Name, reason);
+                    reasonMark.classList.add('digi-node-help-warning');
+                    const button = reasonMark.querySelector('button');
+                    button.replaceChildren(createNodeIcon('error'));
+                    button.setAttribute('aria-label', `Why ${item.NodeRunSetup.Name} cannot be run`);
+                    title.insertBefore(reasonMark, state);
+                }
+            }
 
             function update(value) {
                 item = value;
@@ -7360,20 +8057,43 @@ const digiUser = (function () {
                     last.textContent = 'Not run yet.';
                 }
 
-                warnings.textContent = '';
-                for (const difference of differences) {
-                    const line = document.createElement('li');
-                    line.textContent = difference.Message;
-                    warnings.appendChild(line);
+                showSetupReason(differences.map(function (difference) { return difference.Message; }).join(' '));
+                // A setup that differs from its last run is only opened, so the user sees what changed.
+                const planReason = choicePlanText(setup.WorkflowName ? `workflow:${setup.WorkflowName}@${item.Version}` : item.PackageId);
+                setNodePlanReason(runButton_Setup, planNote, planReason);
+                const isChanged = differences.length > 0;
+                runButton_Setup.dataset.blocked = isChanged ? 'true' : '';
+                runButton_Setup.disabled = isChanged || !!planReason;
+                runButton_Setup.title = planReason || (isChanged ? 'Open this setup first: it changed' : 'Run this setup');
+                // Unavailable is the server's NodeRunSetupChange 6.
+                openItem.hidden = differences.some(function (difference) { return difference.Change === 6; });
+                showSetupParameters();
+            }
+
+            // Rebuilt only on a change, so county names do not flash back to identifiers. The titles come from the
+            // schema, which may arrive after the setup itself.
+            function showSetupParameters() {
+                const setup = item.NodeRunSetup;
+                const schemaJson = setup.WorkflowName
+                    ? context.schemaOf(setup.WorkflowName, item.Version)
+                    : scriptSchemaOf(item.PackageId, setup.PackageName);
+                const signature = JSON.stringify([setup.ParametersJson, schemaJson]);
+                if (signature === parametersShown) {
+                    return;
                 }
 
-                warnings.hidden = differences.length === 0;
-                // A setup that differs from its last run is only opened, so the user sees what changed.
-                runButton_Setup.hidden = differences.length > 0;
-                setNodePlanReason(runButton_Setup, planNote, choicePlanText(setup.WorkflowName ? `workflow:${setup.WorkflowName}@${item.Version}` : item.PackageId));
-                // Unavailable is the server's NodeRunSetupChange 6.
-                openButton.hidden = differences.some(function (difference) { return difference.Change === 6; });
-                parameters.textContent = nodeInputText(setup.ParametersJson) || 'No parameters.';
+                parametersShown = signature;
+                if (!showNodeParameters(parametersElement, setup.ParametersJson, schemaJson) || !parametersElement.hasChildNodes()) {
+                    parametersElement.textContent = 'No parameters.';
+                }
+            }
+
+            // The schema of a script as the run form offers it: the version the setup runs, or another of the same name.
+            function scriptSchemaOf(packageId, packageName) {
+                const packages = (choices || []).filter(function (choice) { return !!choice.nodePackage; });
+                const choice = packages.find(function (choice) { return choice.value === packageId; })
+                    || packages.find(function (choice) { return (choice.nodePackage.Manifest || {}).Name === packageName; });
+                return choice ? (choice.nodePackage.Manifest || {}).ParametersJson || null : null;
             }
 
             return { element: row, update: update };
@@ -7685,7 +8405,7 @@ const digiUser = (function () {
         const periodNote = section.querySelector('[data-role="period-note"]');
         const readAllButton = section.querySelector('[data-role="read-all"]');
         const olderButton = section.querySelector('[data-role="older"]');
-        const messageElement = section.querySelector('[data-role="message"]');
+        createNodeBannerHost();
 
         if (categoryFilter && categoryFilter.options.length === 0) {
             categoryFilter.appendChild(new Option('Every category', ''));
@@ -7710,11 +8430,7 @@ const digiUser = (function () {
         let disputedMachines = new Set();
 
         function say(message, isError) {
-            if (messageElement) {
-                messageElement.textContent = message;
-                messageElement.classList.toggle('text-danger', !!isError);
-                messageElement.hidden = !message;
-            }
+            showNodeBanner(isError ? 'error' : 'success', message);
         }
 
         function filters() {
@@ -8012,6 +8728,10 @@ const digiUser = (function () {
             // The notice "a token asked to cancel" (NodeEventType 49) has its button here (19 §5).
             const cancelAskedButton = createNodeButton('Cancel the job', async function () {
                 const isWorkflow = !!event.WorkflowId;
+                if (!window.confirm(`Cancel this ${isWorkflow ? 'workflow' : 'job'}? It stops and cannot be resumed.`)) {
+                    return;
+                }
+
                 const result = await postNodeJson(`${baseUrl()}/user/nodes/${isWorkflow ? 'workflows' : 'jobs'}/cancel`, { Id: isWorkflow ? event.WorkflowId : event.JobId });
                 say(result.ok ? 'It is being cancelled.' : 'It could not be cancelled. It may have ended already.', !result.ok);
                 if (result.ok) {
@@ -8599,6 +9319,7 @@ const digiUser = (function () {
     function setup() {
         setupHeader();
         setupKeepAlive();
+        setupSessionChecks();
     }
 
     if (document.readyState === 'loading') {
@@ -8608,11 +9329,15 @@ const digiUser = (function () {
     }
 
     return {
+        endSession: endSession,
         fetchWithAuth: fetchWithAuth,
         getUser: getUser,
         isLoggedIn: isLoggedIn,
         logout: logout,
         refresh: refresh,
+        registerUnsavedWork: registerUnsavedWork,
+        saveWithAuth: saveWithAuth,
+        sessionRefusedText: sessionRefusedText,
         setupLoginForm: setupLoginForm,
         setupAccessTokens: setupAccessTokens,
         setupAiPermissions: setupAiPermissions,
@@ -8628,6 +9353,9 @@ const digiUser = (function () {
         setupNodeBell: setupNodeBell,
         setupNodeSettings: setupNodeSettings,
         setupNodeDownload: setupNodeDownload,
-        signIn: signIn
+        signIn: signIn,
+        signInAgain: signInAgain,
+        signInUrl: signInUrl,
+        writeMessage: writeMessage
     };
 })();

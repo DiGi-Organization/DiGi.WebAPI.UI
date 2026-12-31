@@ -569,7 +569,9 @@
     background: #1565c0;
 }
 
-.digi-node-dot[data-status="11"] {
+/* A busy machine and a running job or workflow blink alike. */
+.digi-node-dot[data-status="11"],
+.digi-node-dot[data-run="3"] {
     animation: digi-node-pulse 1.6s ease-in-out infinite;
 }
 
@@ -751,6 +753,167 @@
 
 .digi-load-fill[data-level="speed"] {
     background: var(--primary-color, #0078d4);
+}
+
+/* --- Messages by level, as the tray's banners (Style_Border_Banner...): blue informs, amber warns, red is an error
+   or a failure (DiGi.Maintenance "Coding - UI Styles.md"). --- */
+p.digi-message {
+    margin: 0 0 0.75rem;
+    padding: 0.625rem 1rem;
+    border: 1px solid;
+    border-radius: 8px;
+    color: var(--text-dark, #333);
+}
+
+.digi-message strong {
+    font-weight: 600;
+}
+
+p.digi-message-info {
+    border-color: var(--primary-color, #0078d4);
+    background: var(--primary-light, #e1f0fe);
+}
+
+p.digi-message-warning {
+    border-color: #f9a825;
+    background: #fff8e1;
+}
+
+p.digi-message-error {
+    border-color: var(--danger-color, #dc3545);
+    background: #fdf0f1;
+}
+
+/* --- The outcome of something the user did: banners above the page (showNodeBanner of user.js). --- */
+.digi-banners {
+    position: fixed;
+    top: 5rem;
+    left: 50%;
+    z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: min(38rem, calc(100vw - 1.5rem));
+    transform: translateX(-50%);
+}
+
+.digi-banner {
+    position: relative;
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 28px;
+    column-gap: 0.75rem;
+    align-items: start;
+    overflow: hidden;
+    padding: 0.75rem 0.625rem 0.75rem 0.875rem;
+    border: 1px solid;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    color: var(--text-dark, #333);
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+}
+
+.digi-banner.digi-message-info {
+    --digi-banner-accent: var(--primary-color, #0078d4);
+    border-color: var(--primary-color, #0078d4);
+    background: var(--primary-light, #e1f0fe);
+}
+
+.digi-banner.digi-message-success {
+    --digi-banner-accent: #1e7e34;
+    border-color: var(--success-color, #28a745);
+    background: var(--success-light, #e2f5e9);
+}
+
+.digi-banner.digi-message-warning {
+    --digi-banner-accent: #8a5a00;
+    border-color: #f9a825;
+    background: #fff8e1;
+}
+
+.digi-banner.digi-message-error {
+    --digi-banner-accent: #b02a37;
+    border-color: var(--danger-color, #dc3545);
+    background: #fdf0f1;
+}
+
+.digi-banner-icon {
+    display: flex;
+    color: var(--digi-banner-accent);
+}
+
+.digi-banner-icon svg {
+    width: 20px;
+    height: 20px;
+}
+
+.digi-banner-text {
+    line-height: 20px;
+}
+
+.digi-banner-text strong {
+    font-weight: 600;
+}
+
+/* A plain cross, level with the first line of the text; a ground only while it is pointed at. */
+.digi-banner-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: -4px 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #555;
+    cursor: pointer;
+}
+
+.digi-banner-close:hover {
+    background: rgba(0, 0, 0, 0.08);
+    color: #111;
+}
+
+.digi-banner-close:focus-visible {
+    outline: 2px solid var(--primary-color, #0078d4);
+    outline-offset: 1px;
+}
+
+.digi-banner-close svg {
+    width: 22px;
+    height: 22px;
+}
+
+/* The time left. */
+.digi-banner-time {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: var(--digi-banner-accent);
+    opacity: 0.45;
+    transform-origin: left;
+    animation: digi-banner-time linear forwards;
+}
+
+.digi-banner:hover .digi-banner-time,
+.digi-banner:focus-within .digi-banner-time {
+    animation-play-state: paused;
+}
+
+@keyframes digi-banner-time {
+    to {
+        transform: scaleX(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .digi-banner-time {
+        display: none;
+    }
 }
 
 /* --- Banners: what stays wrong until it is resolved --- */
@@ -957,7 +1120,8 @@
 
 /* The names of the facts and of the parameters stand in one column, and a long one wraps. */
 @media (min-width: 601px) {
-    .digi-node-sheet .digi-node-detail-label {
+    .digi-node-sheet .digi-node-detail-label,
+    .digi-node-setup-details .digi-node-detail-label {
         flex: 0 0 min(12rem, 40%);
         overflow-wrap: anywhere;
     }
@@ -1102,7 +1266,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .digi-node-dot[data-status="11"] {
+    .digi-node-dot[data-status="11"],
+    .digi-node-dot[data-run="3"] {
         animation: none;
     }
 
@@ -1233,6 +1398,11 @@
     margin-bottom: 0.75rem;
 }
 
+/* A message among the lines of the estimate keeps its own room. */
+.digi-node-estimate p.digi-message {
+    margin: 0.5rem 0;
+}
+
 .digi-node-estimate[hidden] {
     display: none;
 }
@@ -1317,6 +1487,29 @@
     opacity: 1;
 }
 
+/* The amber "!" after the name of a saved setup that cannot be run: the "?" help with another sign. */
+.digi-node-setup-title {
+    position: relative;
+}
+
+.digi-node-help-warning {
+    margin: 0;
+}
+
+.digi-node-help-warning .digi-node-help-button {
+    color: #e09100;
+}
+
+.digi-node-row-actions .digi-node-icon:disabled {
+    background: transparent;
+    cursor: default;
+    opacity: 0.35;
+}
+
+.digi-node-menu-item[hidden] {
+    display: none;
+}
+
 .digi-node-parameter-marked {
     padding-left: 0.5rem;
     border-left: 3px solid #b45309;
@@ -1380,8 +1573,10 @@
     overflow-wrap: anywhere;
 }
 
-/* Opened under a row of the job list it is the panel a machine's details are; the Details dialog is plain. */
-#jobs .digi-node-job > .digi-node-job-details {
+/* Opened under a row of the job list or of the saved setups it is the panel a machine's details are; the Details
+   dialog is plain. */
+#jobs .digi-node-job > .digi-node-job-details,
+.digi-node-job > .digi-node-setup-details {
     margin-top: 0.75rem;
     padding: 0.75rem 1rem;
     background: var(--bg-table-zebra, #f8f9fa);
@@ -1394,6 +1589,13 @@
     margin-top: 1rem;
     padding-top: 1rem;
     border-top: 1px solid var(--border-color-light, #e0e0e0);
+}
+
+/* A panel that begins with a part needs no line above it. */
+.digi-node-job-details > .digi-node-job-block:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
 }
 
 /* The title of a part on the left, what it offers on the right. */
@@ -2012,8 +2214,9 @@
     visibility: hidden;
 }
 
-/* Pause stands in the column of Delete: a run that can be paused has not ended, so it has no Delete. */
-.settings-panel.digi-node-panel .digi-node-row-actions .digi-node-pause:not([hidden]) + .digi-node-delete[hidden] {
+/* Pause, and Cancel of a script, stand in the column of Delete: such a run has not ended, so it has no Delete. */
+.settings-panel.digi-node-panel .digi-node-row-actions .digi-node-pause:not([hidden]) + .digi-node-delete[hidden],
+.settings-panel.digi-node-panel .digi-node-row-actions .digi-node-cancel:not([hidden]) + .digi-node-delete[hidden] {
     display: none !important;
 }
 
