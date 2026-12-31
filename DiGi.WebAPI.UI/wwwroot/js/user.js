@@ -6082,6 +6082,12 @@ const digiUser = (function () {
         const estimateElement = section.querySelector('[data-role="run-estimate"]');
         const trialButton = section.querySelector('[data-role="run-trial"]');
         const repeatField = section.querySelector('[data-role="run-repeat-field"]');
+        const repeatRow = repeatField && repeatField.querySelector('.digi-node-label-row');
+        if (repeatRow) {
+            const help = createNodeHelp('Repeat until nothing is left', 'The next run starts by itself when one ends. You can pause or cancel at any time under Jobs.');
+            repeatField.querySelector('input').setAttribute('aria-describedby', help.querySelector('[role="tooltip"]').id);
+            repeatRow.appendChild(help);
+        }
         const repeatBox = section.querySelector('[data-role="run-repeat"]');
         const saveElement = section.querySelector('[data-role="run-save"]');
         const exportButton = section.querySelector('[data-role="run-export"]');

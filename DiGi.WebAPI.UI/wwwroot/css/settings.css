@@ -2132,10 +2132,6 @@
 }
 
 /* The hint of a check box starts right under it. */
-.digi-node-run-repeat-hint {
-    margin-top: 0;
-}
-
 /* The repeated runs stand above the runs they made. */
 .digi-node-series:not([hidden]) {
     margin-bottom: 0.75rem;
@@ -2339,7 +2335,8 @@
 
 .digi-node-panel .settings-actions .gis-button,
 .digi-node-panel .digi-node-dialog-actions .gis-button,
-.digi-node-panel .settings-card-actions .gis-button {
+.digi-node-panel .settings-card-actions .gis-button,
+.digi-node-panel .digi-node-run-files .gis-button {
     box-sizing: border-box;
     min-width: 8rem;
     min-height: 2.25rem;
@@ -2487,6 +2484,10 @@
     /* Save, Try and Run share one line; the name of a setup takes a line of its own. */
     .digi-node-panel .settings-actions .gis-button {
         min-width: 0;
+        min-height: 2.75rem;
+    }
+
+    .digi-node-panel .digi-node-run-files .gis-button {
         min-height: 2.75rem;
     }
 
