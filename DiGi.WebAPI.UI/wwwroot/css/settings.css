@@ -1864,10 +1864,6 @@
     margin-bottom: 0.35rem;
 }
 
-.digi-node-download {
-    display: inline-block;
-}
-
 .digi-node-download[hidden] {
     display: none;
 }
