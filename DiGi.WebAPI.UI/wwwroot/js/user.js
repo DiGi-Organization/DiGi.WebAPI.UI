@@ -1612,7 +1612,7 @@ const digiUser = (function () {
         6: 'Awaiting approval',
         10: 'Succeeded',
         11: 'Failed',
-        12: 'Canceled',
+        12: 'Cancelled',
         13: 'Expired'
     };
 
@@ -4025,7 +4025,7 @@ const digiUser = (function () {
         }
     }
 
-    // A county of a saved setup is known by its id only, so it has no code to show.
+    // A county set by its identifier has no code to show until its name is read.
     function nodeCountyText(county) {
         if (!county.code) {
             return county.name;
@@ -4123,6 +4123,8 @@ const digiUser = (function () {
         element.append(fieldLabel, note, results, chips);
 
         const chosen = new Map();
+        // The order of the identifiers last set, so that naming them does not change what is sent.
+        let order = [];
         let timer = null;
         let sequence = 0;
 
@@ -4193,6 +4195,29 @@ const digiUser = (function () {
             }
         }
 
+        // Identifiers that were set are shown as numbers until their names are read; the parts of one county
+        // then share a chip. A chip removed or replaced meanwhile is left alone.
+        async function nameChips(ids) {
+            const areas = await readNodeCountyAreas(ids);
+            ids.forEach(function (id, index) {
+                const area = areas[index];
+                const chip = chosen.get(`#${id}`);
+                if (!area || !area.Name || !chip) {
+                    return;
+                }
+
+                chosen.delete(`#${id}`);
+                const code = area.Code || String(area.Id);
+                const county = chosen.get(code) || { code: code, name: area.Name, ids: [] };
+                if (!county.ids.includes(id)) {
+                    county.ids.push(id);
+                }
+
+                chosen.set(code, county);
+            });
+            showChips();
+        }
+
         input.addEventListener('input', function () {
             window.clearTimeout(timer);
             const value = input.value.trim();
@@ -4211,15 +4236,19 @@ const digiUser = (function () {
         return {
             element: element,
             ids: function () {
-                return Array.from(chosen.values()).flatMap(function (county) { return county.ids; });
+                const place = function (id) { return order.includes(id) ? order.indexOf(id) : order.length; };
+                return Array.from(chosen.values()).flatMap(function (county) { return county.ids; })
+                    .sort(function (first, second) { return place(first) - place(second); });
             },
             set: function (ids) {
                 chosen.clear();
+                order = ids.slice();
                 for (const id of ids) {
                     chosen.set(`#${id}`, { code: null, name: `County ${id}`, ids: [id] });
                 }
 
                 showChips();
+                nameChips(order);
             }
         };
     }
@@ -4613,11 +4642,19 @@ const digiUser = (function () {
             list.appendChild(line);
         }
 
-        // The server lists at most 200 failures of a step.
+        // The server lists at most 200 failures of a step, the cancelled jobs last.
         if (failures.length > 0 && step.FailedCount > failures.length) {
-            const more = document.createElement('li');
-            more.textContent = `${(step.FailedCount - failures.length).toLocaleString()} more failed.`;
-            list.appendChild(more);
+            const canceled = step.CanceledCount || 0;
+            const failed = step.FailedCount - canceled;
+            const shownFailed = Math.min(failures.length, failed);
+            const rest = [[failed - shownFailed, 'failed'], [canceled - (failures.length - shownFailed), 'cancelled']];
+            for (const [count, word] of rest) {
+                if (count > 0) {
+                    const more = document.createElement('li');
+                    more.textContent = `${count.toLocaleString()} more ${word}.`;
+                    list.appendChild(more);
+                }
+            }
         }
 
         return list;
@@ -4914,9 +4951,9 @@ const digiUser = (function () {
      * county make one name.
      *
      * @param {number[]} ids - The identifiers.
-     * @returns {Promise<string>} "Powiat A (0201), Powiat B (0202)"; an unknown one stays its identifier.
+     * @returns {Promise<Array<Object|null>>} The area of each identifier, in their order; null for one that could not be read.
      */
-    async function readNodeCountyNames(ids) {
+    async function readNodeCountyAreas(ids) {
         const unknown = Array.from(new Set(ids)).filter(function (id) { return !nodeCountyAreas.has(id); }).slice(0, 200);
         if (unknown.length > 0) {
             const read = fetchWithAuth(`${baseUrl()}/user/nodes/counties/items?${unknown.map(function (id) { return `id=${encodeURIComponent(id)}`; }).join('&')}`, { method: 'GET' })
@@ -4938,10 +4975,21 @@ const digiUser = (function () {
             }
         }
 
-        const names = await Promise.all(ids.map(async function (id) {
-            const area = await nodeCountyAreas.get(id);
-            return area && area.Name ? `${area.Name}${area.Code ? ` (${area.Code})` : ''}` : String(id);
-        }));
+        // An identifier past the 200 asked for at once has no entry.
+        return Promise.all(ids.map(async function (id) { return (await nodeCountyAreas.get(id)) || null; }));
+    }
+
+    /**
+     * The names of county identifiers as one text.
+     *
+     * @param {number[]} ids - The identifiers.
+     * @returns {Promise<string>} "Powiat A (0201), Powiat B (0202)"; an unknown one stays its identifier.
+     */
+    async function readNodeCountyNames(ids) {
+        const areas = await readNodeCountyAreas(ids);
+        const names = areas.map(function (area, index) {
+            return area && area.Name ? `${area.Name}${area.Code ? ` (${area.Code})` : ''}` : String(ids[index]);
+        });
         return Array.from(new Set(names)).join(', ');
     }
 
@@ -5351,8 +5399,8 @@ const digiUser = (function () {
     }
 
     // The names of the server's NodeWorkflowStatus and NodeWorkflowStepStatus numbers (18 §5.5).
-    const nodeWorkflowStatusTexts = { 3: 'Running', 6: 'Awaiting approval', 10: 'Succeeded', 11: 'Failed', 12: 'Canceled' };
-    const nodeWorkflowStepStatusTexts = { 1: 'Waiting', 3: 'Running', 10: 'Done', 11: 'Failed', 12: 'Canceled' };
+    const nodeWorkflowStatusTexts = { 3: 'Running', 6: 'Awaiting approval', 10: 'Succeeded', 11: 'Failed', 12: 'Cancelled' };
+    const nodeWorkflowStepStatusTexts = { 1: 'Waiting', 3: 'Running', 10: 'Done', 11: 'Failed', 12: 'Cancelled' };
 
     // The display names the lists of scripts and workflows last said, by what they name; a run of an older
     // version takes the name of the newest one.
@@ -5528,7 +5576,7 @@ const digiUser = (function () {
      * The status of a workflow as the list writes it: "Running", "Paused", "Failed (a step failed) \u00b7 3 failed".
      *
      * @param {Object} workflow - A NodeWorkflowResult.
-     * @param {boolean} [isShort] - For the line of a folded row: a failed or canceled one without why and how much.
+     * @param {boolean} [isShort] - For the line of a folded row: a failed or cancelled one without why and how much.
      * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read; without it a waiting one reads "Running".
      * @returns {string} The sentence.
      */
@@ -5709,7 +5757,9 @@ const digiUser = (function () {
                 step.TotalCount > 0 ? `${step.SucceededCount.toLocaleString()} of ${step.TotalCount.toLocaleString()} done` : '',
                 step.RunningCount > 0 ? `${step.RunningCount.toLocaleString()} running` : '',
                 step.WaitingCount > 0 ? `${step.WaitingCount.toLocaleString()} waiting` : '',
-                step.FailedCount > 0 ? `${step.FailedCount.toLocaleString()} failed` : '',
+                // FailedCount holds the cancelled ones too.
+                step.FailedCount - (step.CanceledCount || 0) > 0 ? `${(step.FailedCount - (step.CanceledCount || 0)).toLocaleString()} failed` : '',
+                step.CanceledCount > 0 ? `${step.CanceledCount.toLocaleString()} cancelled` : '',
                 step.ReusedCount > 0 ? `${step.ReusedCount.toLocaleString()} reused from ${formatDateTime(step.ReusedFrom)}` : ''
             ];
             state.textContent = counts.filter(Boolean).join(' \u00b7 ');
@@ -6087,7 +6137,7 @@ const digiUser = (function () {
             return linkedJob;
         }
 
-        // Every cancel asks first: what is canceled cannot be resumed.
+        // Every cancel asks first: what is cancelled cannot be resumed.
         function confirmNodeCancel(name) {
             return window.confirm(`Cancel the run of "${name}"? It stops and cannot be resumed.`);
         }
@@ -6515,7 +6565,7 @@ const digiUser = (function () {
                 // The wire name of UserNodeJobCancelParameter.
                 const answer = await postNodeJson(`${baseUrl()}/user/nodes/jobs/cancel`, { Id: id });
                 if (!answer.ok && answer.status !== 401) {
-                    say('The run could not be canceled. Try again.');
+                    say('The run could not be cancelled. Try again.');
                 }
 
                 await poll.refresh();
@@ -6665,7 +6715,7 @@ const digiUser = (function () {
 
                 trialEstimate = trialEstimate || readTrialEstimate(value, answer.ParametersJson);
                 return {
-                    warning: value.Status === 12 ? 'The trial was canceled before it finished.'
+                    warning: value.Status === 12 ? 'The trial was cancelled before it finished.'
                         : isTrialFailed() ? 'The trial did not succeed. Check what failed before running everything.' : '',
                     estimate: trialEstimate
                 };
@@ -6770,7 +6820,7 @@ const digiUser = (function () {
                 // The wire name of UserNodeWorkflowCancelParameter.
                 const answer = await postNodeJson(`${baseUrl()}/user/nodes/workflows/cancel`, { Id: id });
                 if (!answer.ok && answer.status !== 401) {
-                    say('The run could not be canceled. Try again.');
+                    say('The run could not be cancelled. Try again.');
                 }
 
                 await poll.refresh();
