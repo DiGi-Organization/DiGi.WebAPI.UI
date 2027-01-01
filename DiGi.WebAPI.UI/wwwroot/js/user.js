@@ -3312,7 +3312,14 @@ const digiUser = (function () {
             }, 'gis-button-secondary');
             const hint = createNodeElement('p', 'digi-node-menu-hint');
             hint.textContent = "Jobs for 'any machine' run here when it is available.";
-            menuPanel.append(defaultButton, hint);
+
+            // The dialog that is open for this machine, so that a poll brings it up to date.
+            let settingsDialog = null;
+            const settingsButton = createNodeButton('Settings', async function () {
+                menu.open = false;
+                settingsDialog = openMachineSettings(overview, function () { settingsDialog = null; });
+            }, 'gis-button-secondary');
+            menuPanel.append(settingsButton, defaultButton, hint);
             menu.append(menuSummary, menuPanel);
 
             const removeButton = createNodeElement('button', 'digi-node-icon digi-node-delete');
@@ -3368,7 +3375,7 @@ const digiUser = (function () {
                     return;
                 }
 
-                fillDetails(facts, machine);
+                fillDetails(facts, overview, machine);
                 if (!canRunLoaded) {
                     canRunLoaded = true;
                     await fillCanRun(canRunList, machine);
@@ -3415,6 +3422,10 @@ const digiUser = (function () {
                 status.textContent = nodeStatusText(overview);
                 seen.textContent = formatAge(machine.LastSeenAt);
                 badge.hidden = !overview.IsDefault;
+                settingsButton.hidden = !offersMachineSettings(overview);
+                if (settingsDialog) {
+                    settingsDialog.update(overview);
+                }
                 defaultButton.textContent = overview.IsDefault ? 'Remove default' : 'Set as default';
                 menuSummary.setAttribute('aria-label', `Actions for ${nodeDisplayName(machine)}`);
                 removeButton.setAttribute('aria-label', `Remove ${nodeDisplayName(machine)}`);
@@ -3440,7 +3451,7 @@ const digiUser = (function () {
                 updateReserved(reserved, overview, machine);
 
                 if (!detailsPanel.hidden) {
-                    fillDetails(facts, machine);
+                    fillDetails(facts, overview, machine);
                 }
             }
 
@@ -3452,6 +3463,153 @@ const digiUser = (function () {
             }
 
             return { element: row, update: update, open: open };
+        }
+
+        // Only an owner changes a machine, and a server that does not take changes yet sends neither member.
+        function offersMachineSettings(overview) {
+            return overview.Role === 1 && (typeof overview.IsWebSettingsSupported === 'boolean' || !!overview.WebSettings);
+        }
+
+        // The settings of a machine that an owner changes from here (DiGi.Node D179). A further setting is one more
+        // entry of this list: `key` is its name on the wire and in what is asked for, `reported` what the machine says now.
+        const machineSettings = [
+            { key: 'DisplayName', label: 'Name', type: 'text', maxLength: 100, reported: function (overview, machine) { return machine.DisplayName || ''; } },
+            { key: 'MaxCpuPercent', label: 'Max CPU %', type: 'number', min: 10, max: 80, reported: function (overview, machine) { return machine.MaxCpuPercent; } },
+            { key: 'MaxMemoryPercent', label: 'Max memory %', type: 'number', min: 10, max: 80, reported: function (overview) { return overview.MaxMemoryPercent; } }
+        ];
+
+        function openMachineSettings(initial, onClosed) {
+            let overview = initial;
+            let machine = initial.Node || {};
+            let refusal = '';
+            let isSaved = false;
+
+            const sheet = openNodeDialog(section, 'Settings', 'digi-node-machine-settings', onClosed);
+            const form = createNodeElement('form', 'digi-node-machine-settings-fields');
+            form.noValidate = true;
+
+            const fields = machineSettings.map(function (setting) {
+                const label = createNodeElement('label', 'digi-node-machine-setting');
+                const caption = createNodeElement('span', 'digi-node-detail-label');
+                caption.textContent = setting.label;
+                const input = document.createElement('input');
+                input.type = setting.type;
+                input.name = setting.key;
+                if (setting.maxLength) {
+                    input.maxLength = setting.maxLength;
+                }
+
+                if (setting.type === 'number') {
+                    input.min = String(setting.min);
+                    input.max = String(setting.max);
+                }
+
+                input.addEventListener('input', function () { input.dataset.edited = 'true'; });
+                label.append(caption, input);
+                if (setting.type === 'number') {
+                    const range = createNodeElement('span', 'digi-node-menu-hint');
+                    range.textContent = `${setting.min} to ${setting.max} from here`;
+                    label.appendChild(range);
+                }
+
+                form.appendChild(label);
+                return { setting: setting, input: input };
+            });
+
+            const note = createNodeElement('p', 'digi-node-menu-hint');
+            note.setAttribute('role', 'status');
+            const actions = createNodeElement('div', 'digi-node-dialog-actions');
+            const saveButton = createNodeElement('button', 'gis-button');
+            saveButton.type = 'submit';
+            saveButton.textContent = 'Save';
+            actions.appendChild(saveButton);
+            form.append(note, actions);
+            sheet.body.appendChild(form);
+
+            // What a field shows: what was asked for and waits, or else what the machine reports.
+            function current(setting) {
+                const asked = (overview.WebSettings || {})[setting.key];
+                return asked === undefined || asked === null ? setting.reported(overview, machine) : asked;
+            }
+
+            function show() {
+                sheet.state.textContent = nodeFullName(machine);
+                for (const field of fields) {
+                    const value = current(field.setting);
+                    if (field.input.dataset.edited !== 'true') {
+                        field.input.value = value === undefined || value === null ? '' : String(value);
+                    }
+
+                    if (field.setting.key === 'DisplayName') {
+                        field.input.placeholder = machine.MachineName || '';
+                    }
+                }
+
+                const isWaiting = !!overview.WebSettings;
+                note.textContent = refusal
+                    || (overview.IsWebSettingsSupported === false
+                        ? (isWaiting ? 'Waiting: update DiGi Node on this machine to apply it.' : 'A change made here waits until DiGi Node on this machine is updated.')
+                        : isWaiting ? 'Waiting for the machine.'
+                            : isSaved ? 'The machine has answered. These are the values it uses now.' : '');
+                note.hidden = !note.textContent;
+            }
+
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                const body = { Id: machine.Id };
+                refusal = '';
+
+                for (const field of fields) {
+                    const setting = field.setting;
+                    if (field.input.dataset.edited !== 'true') {
+                        continue;
+                    }
+
+                    const value = setting.type === 'number' ? Number(field.input.value) : field.input.value.trim();
+                    if (value === current(setting)) {
+                        continue;
+                    }
+
+                    if (setting.type === 'number' && (!Number.isInteger(value) || value < setting.min || value > setting.max)) {
+                        refusal = `${setting.label} set from here is a whole number from ${setting.min} to ${setting.max}.`;
+                    } else {
+                        body[setting.key] = value;
+                    }
+                }
+
+                if (!refusal && Object.keys(body).length === 1) {
+                    refusal = 'Nothing was changed.';
+                }
+
+                if (!refusal) {
+                    saveButton.disabled = true;
+                    const result = await postNodeJson(`${baseUrl()}/user/nodes/machine/settings`, body);
+                    saveButton.disabled = false;
+                    if (result.ok) {
+                        isSaved = true;
+                        for (const field of fields) {
+                            delete field.input.dataset.edited;
+                        }
+
+                        await poll.refresh();
+                    } else if (!sessionEnded) {
+                        refusal = result.status === 404 ? 'Only an owner of the machine can change it.'
+                            : result.status === 400 ? 'The values were not accepted.'
+                                : 'The change could not be saved. Try again later.';
+                    }
+                }
+
+                show();
+            });
+
+            show();
+            return {
+                update: function (value) {
+                    overview = value;
+                    machine = value.Node || {};
+                    show();
+                }
+            };
         }
 
         function updateReserved(element, overview, machine) {
@@ -3552,7 +3710,7 @@ const digiUser = (function () {
             return { element: wrap, update: update };
         }
 
-        function fillDetails(factsElement, machine) {
+        function fillDetails(factsElement, overview, machine) {
             const specification = machine.Specification || {};
             const cpu = specification.Cpu;
             const benchmark = specification.Benchmark;
@@ -3621,9 +3779,11 @@ const digiUser = (function () {
             ].filter(Boolean).join(' \u00b7 '));
             detail('Paired', machine.CreatedAt ? new Date(machine.CreatedAt).toLocaleDateString() : '\u2014');
 
-            const rename = createNodeElement('p', 'digi-node-menu-hint');
-            rename.textContent = 'Rename it in DiGi Node on that machine.';
-            factsElement.appendChild(rename);
+            if (!offersMachineSettings(overview)) {
+                const rename = createNodeElement('p', 'digi-node-menu-hint');
+                rename.textContent = 'Rename it in DiGi Node on that machine.';
+                factsElement.appendChild(rename);
+            }
         }
 
         async function fillCanRun(canRunList, machine) {
