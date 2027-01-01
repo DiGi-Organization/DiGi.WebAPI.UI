@@ -2217,7 +2217,7 @@ const digiUser = (function () {
         function alwaysText() {
             const isOneMachine = machineSelect.value !== '' || request.Target === 1;
             const what = kind === 'workflow' ? 'these scripts' : 'this script';
-            alwaysButton.textContent = isOneMachine ? `Always allow ${what} on this machine` : `Always allow ${what} on my machines`;
+            alwaysButton.textContent = isOneMachine ? `Always allow ${what} on this machine` : `Always allow ${what} on ${request.Target === 4 ? 'these' : 'my'} machines`;
         }
 
         machineSelect.addEventListener('change', alwaysText);
@@ -2255,11 +2255,18 @@ const digiUser = (function () {
             input.textContent = values.length > 500 ? `${values.slice(0, 500)}\u2026` : values;
 
             const overviews = ((machines.data && machines.data.NodeOverviews) || []).filter(function (overview) { return overview.Role !== 2 || (overview.Node || {}).Id === request.NodeId; });
+            const details_Run = details.data ? details.data.NodeJob || details.data.NodeWorkflow || {} : {};
             const options = [];
             if (request.Target !== 1) {
                 const any = document.createElement('option');
                 any.value = '';
-                any.textContent = request.Target === 2 ? 'Any of my machines' : 'Any machine I can use';
+                any.textContent = request.Target === 2 ? 'Any of my machines' : request.Target === 4 ? 'The chosen machines' : 'Any machine I can use';
+                if (request.Target === 4) {
+                    // Named in full: the user says yes to these machines.
+                    const names = new Map(((machines.data && machines.data.NodeOverviews) || []).map(function (overview) { return [(overview.Node || {}).Id, nodeDisplayName(overview.Node || {})]; }));
+                    any.textContent = `The chosen machines: ${nodeTargetText({ Target: 4, NodeIds: details_Run.NodeIds || request.NodeIds, Selection: details_Run.Selection || request.Selection }, function (id) { return names.get(id) || 'a removed machine'; }, true)}`;
+                }
+
                 options.push(any);
             }
 
@@ -4504,6 +4511,59 @@ const digiUser = (function () {
         return [missing, time, size, data, basis].filter(Boolean);
     }
 
+    // What a rule for the machines of a run asks for: "The 2 fastest machines with at least 16 GB memory".
+    function nodeRuleText(selection) {
+        const count = selection.MachineCount;
+        const requirement = selection.Requirement || {};
+        const minimums = [
+            requirement.LogicalProcessors > 0 ? `${requirement.LogicalProcessors} threads` : '',
+            requirement.MemoryMiB > 0 ? `${nodeGigabytesText(requirement.MemoryMiB)} GB memory` : '',
+            requirement.FreeDiskGiB > 0 ? `${requirement.FreeDiskGiB} GB free disk` : '',
+            requirement.BenchmarkMultiThread > 0 ? `speed ${requirement.BenchmarkMultiThread.toLocaleString()}` : '',
+            requirement.Gpu ? 'a graphics card' : ''
+        ].filter(Boolean);
+        const machines = count > 1 ? `The ${count} fastest machines` : count === 1 ? 'The fastest machine' : 'All machines';
+        const last = minimums.pop();
+        return last ? `${machines} with at least ${minimums.length > 0 ? `${minimums.join(', ')} and ` : ''}${last}` : machines;
+    }
+
+    /**
+     * Where a run may go, by its NodeJobTarget: the one machine, any of them, or the chosen ones by name.
+     *
+     * @param {Object} value - A NodeWorkflowResult, NodeJob or NodeRunSetup.
+     * @param {Function} machineOf - Gives the name of a machine by its id.
+     * @param {boolean} [isFull] - Names every chosen machine instead of counting more than three.
+     * @returns {string} The text.
+     */
+    function nodeTargetText(value, machineOf, isFull) {
+        if (value.Target === 1) {
+            return machineOf(value.NodeId);
+        }
+
+        if (value.Target === 4) {
+            const ids = value.NodeIds || (value.Selection || {}).NodeIds || [];
+            if (ids.length === 0) {
+                return value.Selection ? nodeRuleText(value.Selection) : 'Chosen machines';
+            }
+
+            return ids.length > 3 && !isFull ? `${ids.length} chosen machines` : ids.map(machineOf).sort().join(', ');
+        }
+
+        return value.Target === 2 ? 'Any of my machines' : 'Any machine';
+    }
+
+    // The members of a request that say where it may run, taken over from a run or a setup.
+    function nodeTargetMembers(value) {
+        const members = { Target: value.Target };
+        if (value.Target === 1) {
+            members.NodeId = value.NodeId;
+        } else if (value.Target === 4) {
+            members.Selection = value.Selection;
+        }
+
+        return members;
+    }
+
     /**
      * What stands in the way of a run for "Any of my machines" taking all of them now (DiGi.Node#62): machines too new
      * for a run that does not name them, a plan that limits the machines, or none free. Empty when nothing does.
@@ -5280,7 +5340,7 @@ const digiUser = (function () {
                 fact('Script hash', nodePackage ? nodePackage.sha256 : '');
             }
 
-            fact('Machine', machineId ? context.machineOf(machineId) : 'Any machine (none yet)');
+            fact('Machine', machineId ? context.machineOf(machineId) : job.Target === 4 ? `One of ${nodeTargetText(job, context.machineOf, true)} (none yet)` : 'Any machine (none yet)');
             fact('Reason', nodeReasonText(job));
             fact('Got to', isProgress ? `${job.ProgressCurrent.toLocaleString()} of ${job.ProgressTotal.toLocaleString()}${job.ProgressMessage ? ` \u00b7 ${job.ProgressMessage}` : ''}` : '');
             fact('Created', formatDateTime(job.CreatedAt));
@@ -6058,7 +6118,8 @@ const digiUser = (function () {
      * [data-role="job-missing"] (shown when the linked job does not exist), and for the run form: [data-role="run-form"], [data-role="run-empty"] (shown with no machine),
      * [data-role="run-script"] (select), [data-role="run-requirements"], [data-role="run-parameters"]
      * (the generated fields), [data-role="run-json"] holding [data-role="run-input"] (the input as JSON,
-     * for a schema the form cannot show), [data-role="run-machine"] (select), [data-role="run-fit"]
+     * for a schema the form cannot show), [data-role="run-machine"] (select; the
+     * boxes of several machines and the fields of a rule are put after it), [data-role="run-fit"]
      * (the marks as a list), [data-role="run-estimate"] (what the run would need), [data-role="run-trial"]
      * (the button that tries a few tiles), [data-role="run-submit"] (button), [data-role="run-save"]
      * (where Save goes), [data-role="run-setup"] (what differs of an opened setup), [data-role="run-reason"]
@@ -6403,7 +6464,7 @@ const digiUser = (function () {
 
             const named = state === null ? jobs : jobs.concat(listedJobs);
             const namedWorkflows = (state === null ? workflows : workflows.concat(listedWorkflows)).concat(Array.from(latestRuns.values()));
-            await readNames(machineNames, named.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(namedWorkflows.map(function (workflow) { return workflow.NodeId; })),
+            await readNames(machineNames, named.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(namedWorkflows.flatMap(function (workflow) { return [workflow.NodeId].concat(workflow.NodeIds || []); })),
                 '/user/nodes', 'NodeOverviews', function (overview) {
                     const machine = overview.Node || {};
                     return { id: machine.Id, name: machine.DisplayName || machine.MachineName || 'Machine' };
@@ -6732,7 +6793,7 @@ const digiUser = (function () {
                 dot.setAttribute('data-run', String(job.Status));
 
                 const machineId = job.ClaimedNodeId || job.NodeId;
-                const machineName = machineId ? context.machineOf(machineId) : 'Any machine';
+                const machineName = machineId ? context.machineOf(machineId) : job.Target === 4 ? 'Chosen machines' : 'Any machine';
                 const info = context.packageOf(job.PackageId) || {};
                 const packageName = nodeTitle(info.displayName || nodeTitles.get(`package:${info.name}`), info.name || job.PackageId || 'Script', info.version);
 
@@ -6838,7 +6899,7 @@ const digiUser = (function () {
                 }
 
                 const answer = await postNodeJson(`${baseUrl()}/user/nodes/estimates`, {
-                    Workflow: value.Name, Version: value.Version, ParametersJson: parametersJson, Target: value.Target, NodeId: value.Target === 1 ? value.NodeId : undefined
+                    Workflow: value.Name, Version: value.Version, ParametersJson: parametersJson, ...nodeTargetMembers(value)
                 });
                 if (!answer.ok || !answer.data) {
                     // Asked for again the next time Details is opened.
@@ -6927,10 +6988,7 @@ const digiUser = (function () {
                     return;
                 }
 
-                const body = { Name: workflow.Name, Version: workflow.Version, ParametersJson: read.data.ParametersJson, Target: workflow.Target };
-                if (workflow.Target === 1) {
-                    body.NodeId = workflow.NodeId;
-                }
+                const body = { Name: workflow.Name, Version: workflow.Version, ParametersJson: read.data.ParametersJson, ...nodeTargetMembers(workflow) };
 
                 const run = JSON.stringify(body);
                 if (workflow.IsTrial) {
@@ -7065,7 +7123,7 @@ const digiUser = (function () {
 
                 repeatBadge.hidden = !series;
                 // Without its latest run a series does not say where it runs.
-                const machineName = !workflow.Target ? '' : workflow.Target === 1 ? context.machineOf(workflow.NodeId) : (workflow.Target === 2 ? 'Any of my machines' : 'Any machine');
+                const machineName = !workflow.Target ? '' : nodeTargetText(workflow, context.machineOf);
                 name.textContent = nodeWorkflowTitle(workflow.Name, workflow.Version);
                 state.textContent = [
                     series && !isSeriesEnded ? `Run ${(series.RunCount || 0).toLocaleString()}` : '',
@@ -7184,6 +7242,21 @@ const digiUser = (function () {
         let sending = false;
         let machineSignature = '';
         let preferredMachine = '';
+        // The machines ticked under "Chosen machines", and the fields under "The fastest machines".
+        const chosenMachines = new Set();
+        const machinesElement = machineSelect ? createNodeElement('div', 'digi-node-machines') : null;
+        const ruleElement = machineSelect ? createNodeElement('div', 'digi-node-machines') : null;
+        const ruleFields = machineSelect ? createRuleFields() : null;
+        if (machineSelect) {
+            machinesElement.setAttribute('role', 'group');
+            machinesElement.setAttribute('aria-label', 'Chosen machines');
+            machinesElement.setAttribute('data-role', 'run-machines');
+            machinesElement.hidden = true;
+            ruleElement.setAttribute('data-role', 'run-rule');
+            ruleElement.hidden = true;
+            (machineSelect.closest('label') || machineSelect).after(machinesElement, ruleElement);
+        }
+
         // The estimate the form shows belongs to this request; '' asks again.
         let estimateSignature = '';
         let estimateTimer = null;
@@ -7193,6 +7266,96 @@ const digiUser = (function () {
         let openedSetup = null;
         let resolveFirstAnnouncement = null;
         const firstAnnouncement = new Promise(function (resolve) { resolveFirstAnnouncement = resolve; });
+
+        // The fields of a rule, each with the member of MachineRequirement it fills.
+        function createRuleFields() {
+            const fields = createNodeElement('div', 'settings-fields');
+            const number = function (text, maximum) {
+                const label = createNodeElement('label', 'settings-field-label');
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '1';
+                input.max = String(maximum);
+                input.step = '1';
+                input.addEventListener('input', function () {
+                    preferredMachine = '';
+                    updateRun();
+                });
+                label.append(text, input);
+                fields.appendChild(label);
+                return input;
+            };
+
+            const result = {
+                count: number('How many, at most', 100),
+                processors: number('Threads, at least', 4096),
+                memory: number('Memory in GB, at least', 65536),
+                disk: number('Free disk in GB, at least', 1048576),
+                speed: number('Speed, at least', 100000000)
+            };
+            result.count.value = '2';
+
+            const gpuLabel = createNodeElement('label', 'digi-ai-check');
+            result.gpu = document.createElement('input');
+            result.gpu.type = 'checkbox';
+            result.gpu.addEventListener('change', function () { updateRun(); });
+            gpuLabel.append(result.gpu, ' With a graphics card');
+
+            const hint = createNodeElement('p', 'settings-field-hint');
+            hint.textContent = 'The fastest of your machines that are on when the run starts. A repeated run looks for them again each time. Speed is the multi-thread result of the machine\u2019s speed test.';
+            ruleElement.append(fields, gpuLabel, hint);
+            return result;
+        }
+
+        // The NodeSelection of the form, or why there is none.
+        function readSelection(machineValue) {
+            if (machineValue === 'SelectedNodes') {
+                const own = ownOverviews().map(function (overview) { return (overview.Node || {}).Id; });
+                const ids = Array.from(chosenMachines).filter(function (id) { return own.includes(id); }).sort();
+                return ids.length > 0 ? { selection: { NodeIds: ids } } : { error: 'Choose at least one machine.' };
+            }
+
+            const inputs = [ruleFields.count, ruleFields.processors, ruleFields.memory, ruleFields.disk, ruleFields.speed];
+            if (!inputs.every(function (input) { return input.validity.valid; })) {
+                return { error: 'The values for the fastest machines must be whole numbers from 1.' };
+            }
+
+            const values = inputs.map(function (input) { return input.value === '' ? undefined : Number(input.value); });
+            const requirement = {
+                LogicalProcessors: values[1],
+                MemoryMiB: values[2] === undefined ? undefined : values[2] * 1024,
+                FreeDiskGiB: values[3],
+                BenchmarkMultiThread: values[4],
+                Gpu: ruleFields.gpu.checked ? true : undefined
+            };
+            const hasRequirement = Object.values(requirement).some(function (value) { return value !== undefined; });
+            if (values[0] === undefined && !hasRequirement) {
+                return { error: 'Say how many machines, or what they need at least.' };
+            }
+
+            return { selection: { MachineCount: values[0], Requirement: hasRequirement ? requirement : undefined } };
+        }
+
+        // Fills the fields from a stored selection; returns the value of the machine list that shows them.
+        function setSelection(selection) {
+            const value = selection || {};
+            if (Array.isArray(value.NodeIds)) {
+                chosenMachines.clear();
+                value.NodeIds.forEach(function (id) { chosenMachines.add(id); });
+                machineSignature = '';
+                return 'SelectedNodes';
+            }
+
+            const requirement = value.Requirement || {};
+            const text = function (number) { return number > 0 ? String(number) : ''; };
+            ruleFields.count.value = text(value.MachineCount);
+            ruleFields.processors.value = text(requirement.LogicalProcessors);
+            ruleFields.memory.value = text(Math.ceil((requirement.MemoryMiB || 0) / 1024));
+            ruleFields.disk.value = text(requirement.FreeDiskGiB);
+            ruleFields.speed.value = text(requirement.BenchmarkMultiThread);
+            ruleFields.gpu.checked = !!requirement.Gpu;
+            return 'Rule';
+        }
 
         // The chosen workflow ({definition}) or script ({nodePackage}).
         function selectedChoice() {
@@ -7275,6 +7438,13 @@ const digiUser = (function () {
                 return;
             }
 
+            const machineValue = machineSelect ? machineSelect.value : 'OwnNodes';
+            const isSelection = machineValue === 'SelectedNodes' || machineValue === 'Rule';
+            if (machineSelect) {
+                machinesElement.hidden = machineValue !== 'SelectedNodes';
+                ruleElement.hidden = machineValue !== 'Rule';
+            }
+
             let reason = '';
             if (sending) {
                 reason = 'Sending\u2026';
@@ -7284,6 +7454,8 @@ const digiUser = (function () {
                 reason = 'Nothing to run yet.';
             } else if (nodePlanText(choicePackageNames(selectedChoice()))) {
                 reason = nodePlanText(choicePackageNames(selectedChoice()));
+            } else if (isSelection && readSelection(machineValue).error) {
+                reason = readSelection(machineValue).error;
             } else if (machineSelect && machineSelect.value === 'OwnNodes' && selectedPackage()) {
                 const verdicts = ownOverviews().map(function (overview) { return fitOf((overview.Node || {}).Id); });
                 if (verdicts.length > 0 && verdicts.every(function (verdict) { return verdict && verdict.NodeFit === 3; })) {
@@ -7322,15 +7494,25 @@ const digiUser = (function () {
             const input = readInput();
             const machineValue = machineSelect ? machineSelect.value : 'OwnNodes';
             // Target is the number of the NodeJobTarget.
-            const target = machineValue === 'OwnNodes' ? 2 : 1;
-            return { choice: choice, definition: choice.definition || null, json: input.json, errors: input.errors, target: target, nodeId: target === 1 ? machineValue : undefined };
+            const isSelection = machineValue === 'SelectedNodes' || machineValue === 'Rule';
+            const target = machineValue === 'OwnNodes' ? 2 : isSelection ? 4 : 1;
+            const chosen = isSelection ? readSelection(machineValue) : {};
+            return {
+                choice: choice,
+                definition: choice.definition || null,
+                json: input.json,
+                errors: input.errors.concat(chosen.error ? [chosen.error] : []),
+                target: target,
+                nodeId: target === 1 ? machineValue : undefined,
+                selection: chosen.selection
+            };
         }
 
         // The members of NodeEstimateRequest and of the content of NodeRunSetupRequest, the same for both.
         function contentBody(content) {
             return content.definition
-                ? { Workflow: content.definition.Name, Version: content.definition.Version, ParametersJson: content.json, Target: content.target, NodeId: content.nodeId }
-                : { PackageId: content.choice.value, ParametersJson: content.json, Target: content.target, NodeId: content.nodeId };
+                ? { Workflow: content.definition.Name, Version: content.definition.Version, ParametersJson: content.json, Target: content.target, NodeId: content.nodeId, Selection: content.selection }
+                : { PackageId: content.choice.value, ParametersJson: content.json, Target: content.target, NodeId: content.nodeId, Selection: content.selection };
         }
 
         function estimateKey() {
@@ -7386,13 +7568,20 @@ const digiUser = (function () {
                 return;
             }
 
-            // Only "Any of my machines" (OwnNodes, 2) chooses among machines.
-            const warnings = content.target === 2 ? nodeTargetWarnings(result.data) : [];
+            // Only one named machine (1) leaves nothing to choose among.
+            const warnings = content.target !== 1 ? nodeTargetWarnings(result.data) : [];
+            const isRule = !!content.selection && !content.selection.NodeIds;
+            const found = (result.data.Targets || []).map(function (target) { return target.Name || 'a machine'; });
+            if (isRule && found.length === 0) {
+                warnings.push('None of your machines that are on now meets this. Lower the values, or choose the machines yourself.');
+            }
+
             for (const text of warnings) {
                 estimateElement.appendChild(createNodeMessage('warning', text));
             }
 
-            for (const text of nodeEstimateLines(result.data, !!content.choice.trial)) {
+            const foundLines = isRule && found.length > 0 ? [`Now these are: ${found.join(', ')}.`] : [];
+            for (const text of foundLines.concat(nodeEstimateLines(result.data, !!content.choice.trial))) {
                 // The warning above already says why no machine is counted.
                 if (warnings.length > 0 && text === 'No machine is free for it now.') {
                     continue;
@@ -7455,6 +7644,43 @@ const digiUser = (function () {
                     }
 
                     machineSelect.appendChild(group);
+                }
+
+                // With one machine there is nothing to choose among, unless a setup was made when there were more.
+                if (choices.length > 1 || wanted === 'SelectedNodes' || wanted === 'Rule') {
+                    const group = document.createElement('optgroup');
+                    group.label = 'Several machines';
+                    group.append(new Option('Chosen machines\u2026', 'SelectedNodes'), new Option('The fastest machines\u2026', 'Rule'));
+                    machineSelect.appendChild(group);
+                }
+
+                // A box the user is on keeps the focus through a new round.
+                const focusedId = machinesElement.contains(document.activeElement) ? document.activeElement.value : '';
+                machinesElement.textContent = '';
+                for (const choice of choices) {
+                    const label = createNodeElement('label', 'digi-ai-check');
+                    const box = document.createElement('input');
+                    box.type = 'checkbox';
+                    box.value = choice.id;
+                    box.checked = chosenMachines.has(choice.id);
+                    // One that was ticked before can still be taken out.
+                    box.disabled = !!choice.blocked && !box.checked;
+                    box.addEventListener('change', function () {
+                        if (box.checked) {
+                            chosenMachines.add(choice.id);
+                        } else {
+                            chosenMachines.delete(choice.id);
+                        }
+
+                        preferredMachine = '';
+                        updateRun();
+                    });
+                    label.title = choice.reasons || choice.meaning;
+                    label.append(box, ` ${choice.mark} ${choice.name}${choice.blocked ? ` \u2014 ${choice.blocked}` : ''}`.replace(/\s+/g, ' '));
+                    machinesElement.appendChild(label);
+                    if (choice.id === focusedId) {
+                        box.focus({ preventScroll: true });
+                    }
                 }
 
                 if (fitList) {
@@ -7786,7 +8012,7 @@ const digiUser = (function () {
 
             // The wire names of the upstream's NodeJobCreateRequest (PackageId, InputJson) and
             // NodeWorkflowCreateRequest (Name, Version, ParametersJson, Trial, Repeat), both with Target,
-            // NodeId, RequestId, SetupId and SetupConfirmed; the inputs travel as JSON text.
+            // NodeId, Selection, RequestId, SetupId and SetupConfirmed; the inputs travel as JSON text.
             const definition = content.definition;
             const body = definition
                 ? { Name: definition.Name, Version: definition.Version, Target: content.target, ParametersJson: content.json }
@@ -7794,6 +8020,8 @@ const digiUser = (function () {
 
             if (content.target === 1) {
                 body.NodeId = content.nodeId;
+            } else if (content.target === 4) {
+                body.Selection = content.selection;
             }
 
             // A trial is never repeated.
@@ -8019,7 +8247,7 @@ const digiUser = (function () {
                 return false;
             }
 
-            preferredMachine = setup.Target === 1 ? setup.NodeId : 'OwnNodes';
+            preferredMachine = setup.Target === 1 ? setup.NodeId : setup.Target === 4 ? setSelection(setup.Selection) : 'OwnNodes';
             // NewVersion is the server's NodeRunSetupChange 1.
             const unused = fillRunForm(value, setup.ParametersJson, (item.Differences || []).some(function (difference) { return difference.Change === 1; }));
 
@@ -8129,7 +8357,8 @@ const digiUser = (function () {
                 kind: identity.kind,
                 name: identity.name,
                 version: identity.version,
-                target: content.target === 1 ? content.nodeId : 'OwnNodes',
+                // A machine's id, a word, or the NodeSelection of several.
+                target: content.target === 1 ? content.nodeId : content.target === 4 ? content.selection : 'OwnNodes',
                 parameters: JSON.parse(content.json)
             };
 
@@ -8194,8 +8423,16 @@ const digiUser = (function () {
             }
 
             const target = settings.target || 'OwnNodes';
-            const hasMachine = target === 'OwnNodes' || ownOverviews().some(function (overview) { return (overview.Node || {}).Id === target; });
-            preferredMachine = hasMachine ? target : 'OwnNodes';
+            const isSelection = isObject(target) && (Array.isArray(target.NodeIds) || target.MachineCount > 0 || isObject(target.Requirement));
+            const goneCount = isSelection && Array.isArray(target.NodeIds)
+                ? target.NodeIds.filter(function (id) { return !ownOverviews().some(function (overview) { return (overview.Node || {}).Id === id; }); }).length
+                : 0;
+            const hasMachine = isSelection || target === 'OwnNodes' || ownOverviews().some(function (overview) { return (overview.Node || {}).Id === target; });
+            preferredMachine = isSelection ? setSelection(target) : hasMachine ? target : 'OwnNodes';
+            if (goneCount > 0) {
+                problems.push(`${goneCount} of the ${target.NodeIds.length} chosen machines of the file ${goneCount === 1 ? 'is' : 'are'} not yours and ${goneCount === 1 ? 'was' : 'were'} left out.`);
+            }
+
             if (!hasMachine) {
                 problems.push('The machine of the file is not one of yours; \u201cAny of my machines\u201d is chosen.');
             }
@@ -8299,11 +8536,7 @@ const digiUser = (function () {
                 const body = setup.WorkflowName
                     ? { Name: setup.WorkflowName, Version: item.Version, ParametersJson: setup.ParametersJson }
                     : { PackageId: item.PackageId, InputJson: setup.ParametersJson };
-                body.Target = setup.Target;
-                if (setup.Target === 1) {
-                    body.NodeId = setup.NodeId;
-                }
-
+                Object.assign(body, nodeTargetMembers(setup));
                 body.SetupId = setup.Id;
                 const run = JSON.stringify(body);
                 if (!pendingSetupRun || pendingSetupRun.run !== run) {
@@ -8411,7 +8644,7 @@ const digiUser = (function () {
                 const differences = item.Differences || [];
                 row.setAttribute('data-setup-id', setup.Id);
                 name.textContent = setup.Name;
-                const machine = setup.Target === 1 ? context.machineOf(setup.NodeId) : 'Any of my machines';
+                const machine = nodeTargetText(setup, context.machineOf);
                 const title = setup.WorkflowName
                     ? nodeWorkflowTitle(setup.WorkflowName, setup.Version)
                     : nodeTitle(nodeTitles.get(`package:${setup.PackageName}`), setup.PackageName, setup.Version);

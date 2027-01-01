@@ -1309,6 +1309,27 @@
     font-weight: 600;
 }
 
+/* The machines of a run that may go to several: the boxes, or the fields of a rule, under the machine list. */
+.digi-node-machines {
+    margin: -0.25rem 0 0.9rem;
+    padding: 0.6rem 0.9rem;
+    background: var(--details-bg, #F8F9FA);
+    border: 1px solid #E0E0E0;
+    border-radius: 8px;
+}
+
+.digi-node-machines[hidden] {
+    display: none;
+}
+
+.digi-node-machines .digi-ai-check {
+    overflow-wrap: anywhere;
+}
+
+.digi-node-machines .settings-field-hint {
+    margin-bottom: 0;
+}
+
 .digi-node-chips,
 .digi-node-county-results,
 .digi-node-fit-list {
