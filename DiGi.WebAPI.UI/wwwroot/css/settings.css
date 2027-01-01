@@ -2584,3 +2584,39 @@
         flex: none;
     }
 }
+
+/* The Settings dialog of a machine (DiGi.Node D179), opened from the three dots of its row: the buttons there stand one
+   under the other. */
+.digi-node-row .digi-node-menu-panel > .gis-button:not([hidden]) {
+    display: block;
+    width: 100%;
+    margin: 0 0 0.5rem;
+}
+
+.digi-node-machine-settings-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.digi-node-machine-setting {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.digi-node-machine-setting input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.375rem 0.5rem;
+    font: inherit;
+    border: 1px solid var(--border-color, #ccc);
+    border-radius: 4px;
+    background: var(--bg-card, #fff);
+    color: inherit;
+}
+
+.digi-node-machine-setting .digi-node-menu-hint,
+.digi-node-machine-settings-fields > .digi-node-menu-hint {
+    margin: 0;
+}

@@ -5685,10 +5685,10 @@ const digiUser = (function () {
                 nodeTitles.set(`workflow:${definition.Name}@${definition.Version}`, definition.DisplayName);
             }
 
+            // A step's label names the step only: a script keeps its own name wherever it is listed.
             for (const step of definition.Steps || []) {
                 if (step.DisplayName) {
                     nodeTitles.set(`step:${definition.Name}@${definition.Version}/${step.Id}`, step.DisplayName);
-                    nodeTitles.set(`package:${step.PackageName}`, step.DisplayName);
                 }
             }
         }
