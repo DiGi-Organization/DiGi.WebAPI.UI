@@ -4552,6 +4552,39 @@ const digiUser = (function () {
         return value.Target === 2 ? 'Any of my machines' : 'Any machine';
     }
 
+    /**
+     * Where a workflow row says the run is: its target, and the machines that work on it now when the target alone
+     * does not tell them (DiGi.Node#73). Nothing is added to a named machine, or while none works.
+     *
+     * @param {Object} workflow - A NodeWorkflowResult.
+     * @param {Object} [details] - Its NodeWorkflowDetailsResult, when it was read.
+     * @param {function(string): string} machineOf - The name of a machine.
+     * @returns {{text: string, title: string}} The text of the row, and the names it shortens to a count.
+     */
+    function nodeWorkflowMachines(workflow, details, machineOf) {
+        const text = nodeTargetText(workflow, machineOf);
+        const working = Array.from(new Set(((details || {}).Steps || []).flatMap(function (step) { return step.RunningNodeIds || []; })));
+        if (workflow.Target === 1 || working.length === 0) {
+            return { text: text, title: '' };
+        }
+
+        const names = working.map(machineOf).sort().join(', ');
+        if (workflow.Target !== 4) {
+            return working.length > 3
+                ? { text: `${text} \u2192 ${working.length} machines`, title: `Working: ${names}` }
+                : { text: `${text} \u2192 ${names}`, title: '' };
+        }
+
+        const chosen = workflow.NodeIds || (workflow.Selection || {}).NodeIds || [];
+        if (chosen.length === 0 || chosen.every(function (id) { return working.includes(id); })) {
+            return { text: text, title: '' };
+        }
+
+        return chosen.length > 3
+            ? { text: `${text} \u00b7 ${working.length} working`, title: `Working: ${names}` }
+            : { text: `${text} \u00b7 working on ${names}`, title: '' };
+    }
+
     // The members of a request that say where it may run, taken over from a run or a setup.
     function nodeTargetMembers(value) {
         const members = { Target: value.Target };
@@ -5843,7 +5876,7 @@ const digiUser = (function () {
                     ? (current && current.PausedAt ? 'Paused' : 'Waiting')
                     : nodeWorkflowStepStatusTexts[step.Status] || 'Unknown',
                 step.TotalCount > 0 ? `${step.SucceededCount.toLocaleString()} of ${step.TotalCount.toLocaleString()} done` : '',
-                step.RunningCount > 0 ? `${step.RunningCount.toLocaleString()} running` : '',
+                step.RunningCount > 0 ? `${step.RunningCount.toLocaleString()} running${(step.RunningNodeIds || []).length > 0 ? ` on ${step.RunningNodeIds.map(context.machineOf).sort().join(', ')}` : ''}` : '',
                 step.WaitingCount > 0 ? `${step.WaitingCount.toLocaleString()} waiting` : '',
                 // FailedCount holds the cancelled ones too.
                 step.FailedCount - (step.CanceledCount || 0) > 0 ? `${(step.FailedCount - (step.CanceledCount || 0)).toLocaleString()} failed` : '',
@@ -6464,7 +6497,8 @@ const digiUser = (function () {
 
             const named = state === null ? jobs : jobs.concat(listedJobs);
             const namedWorkflows = (state === null ? workflows : workflows.concat(listedWorkflows)).concat(Array.from(latestRuns.values()));
-            await readNames(machineNames, named.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(namedWorkflows.flatMap(function (workflow) { return [workflow.NodeId].concat(workflow.NodeIds || []); })),
+            const workingIds = Array.from(workflowDetails.values()).flatMap(function (details) { return (details.Steps || []).flatMap(function (step) { return step.RunningNodeIds || []; }); });
+            await readNames(machineNames, named.flatMap(function (job) { return [job.ClaimedNodeId, job.NodeId]; }).concat(namedWorkflows.flatMap(function (workflow) { return [workflow.NodeId].concat(workflow.NodeIds || []); }), workingIds),
                 '/user/nodes', 'NodeOverviews', function (overview) {
                     const machine = overview.Node || {};
                     return { id: machine.Id, name: machine.DisplayName || machine.MachineName || 'Machine' };
@@ -7123,12 +7157,13 @@ const digiUser = (function () {
 
                 repeatBadge.hidden = !series;
                 // Without its latest run a series does not say where it runs.
-                const machineName = !workflow.Target ? '' : nodeTargetText(workflow, context.machineOf);
+                const machines = !workflow.Target ? { text: '', title: '' } : nodeWorkflowMachines(workflow, details, context.machineOf);
+                state.title = machines.title;
                 name.textContent = nodeWorkflowTitle(workflow.Name, workflow.Version);
                 state.textContent = [
                     series && !isSeriesEnded ? `Run ${(series.RunCount || 0).toLocaleString()}` : '',
                     'Workflow',
-                    machineName,
+                    machines.text,
                     isSeriesEnded ? nodeWorkflowStatusTexts[series.Status] || 'Unknown'
                         : series && series.PausedAt ? 'Paused'
                             : isSeriesRow ? (isDelayed ? 'Waiting' : 'Running') : nodeWorkflowStatusText(workflow, true, details),
